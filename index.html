@@ -88,7 +88,10 @@
      viewport. Sits above the stage colour (body background) and below the
      logo, the trails canvas and the icons. ── */
   .stage-image {
-    position: fixed; inset: 0;
+    position: fixed;
+    top: 0; right: 0; bottom: 0;
+    left: var(--stage-left);
+    transition: left 0.25s ease;
     z-index: 0;
     background-position: center;
     background-size: cover;
@@ -111,7 +114,10 @@
 
   /* ── Stage (full-viewport icon grid) ── */
   .grid {
-    position: fixed; inset: 0;
+    position: fixed;
+    top: 0; right: 0; bottom: 0;
+    left: var(--stage-left);
+    transition: left 0.25s ease;
     z-index: 10;
     /* Channels are positioned absolutely relative to viewport center
        (see .channel below) — no flex/grid container layout needed. */
@@ -188,15 +194,40 @@
   #presentHint.show { opacity: 1; }
 
   /* ──────────────────────────────────────────────────────────
-     Control frame — floating, draggable
+     Control bar — fixed to the left edge at a fixed width, full
+     viewport height. Scrolls vertically when the viewport is shorter
+     than its content. The stage (icons, background image) sits to the
+     right of it; on narrow screens (≤ 600 px) the bar overlays the
+     stage instead. The X button slides it out to the left.
      ────────────────────────────────────────────────────────── */
+  :root {
+    --bar-w: 228px;
+    --stage-left: var(--bar-w);   /* where the stage starts */
+  }
+  body.ui-hidden { --stage-left: 0px; }
+
   .control-frame {
     position: fixed;
-    width: 392px;
+    top: 0; bottom: 0; left: 0;
+    width: var(--bar-w);
     z-index: 100;
-    transition: opacity 0.2s ease, transform 0.2s ease;
+    background: var(--pr-grey-dark);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;          /* scrolling the bar never scrolls the page */
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;                   /* vertical touch-drags scroll the bar */
+    scrollbar-gutter: stable;              /* content doesn't jump when the scrollbar appears */
+    transition: transform 0.25s ease;
   }
-  /* The whole control panel is a touch instrument, not text. Block iOS
+  /* Thin scrollbar from the design: 6 px, black at 40 %, rounded */
+  .control-frame::-webkit-scrollbar { width: 6px; }
+  .control-frame::-webkit-scrollbar-track { background: transparent; }
+  .control-frame::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, 0.4); border-radius: 4px; }
+  @supports (-moz-appearance: none) {
+    .control-frame { scrollbar-width: thin; scrollbar-color: rgba(0, 0, 0, 0.4) transparent; }
+  }
+  /* The whole control bar is a touch instrument, not text. Block iOS
      long-press text selection (blue handles) and the callout menu, which
      otherwise kick in when a finger rests on a slider for a moment. */
   .control-frame,
@@ -207,40 +238,61 @@
     -webkit-tap-highlight-color: transparent;
   }
   .control-frame.hidden {
-    opacity: 0;
-    pointer-events: none;
-    transform: scale(0.98);
-  }
-
-  /* Drag-bar — full width, mixer-style pull tab at the top */
-  .frame-drag-bar {
-    width: 100%; height: 32px;
-    background: var(--pr-grey-main);
-    border-top-left-radius: var(--radius);
-    border-top-right-radius: var(--radius);
-    display: flex; align-items: center; justify-content: center;
-    cursor: grab; user-select: none;
-    touch-action: none;
-  }
-  .frame-drag-bar.dragging,
-  .frame-drag-bar:active { cursor: grabbing; }
-  .frame-drag-grip {
-    width: 24px; height: 4px;
-    background: var(--pr-grey-middle);
-    border-radius: 2px;
+    transform: translateX(-100%);
     pointer-events: none;
   }
 
-  /* Frame body — only the bottom corners are rounded; the drag-bar caps the top */
-  .frame-body {
-    background: var(--pr-grey-dark);
-    border-radius: 0 0 var(--radius) var(--radius);
-    padding: 16px;
+  /* Sections — stacked, separated by a 1 px grey-main rule */
+  .cb-section {
     display: flex; flex-direction: column;
-    justify-content: space-between;
-    gap: 16px;
-    min-height: 494px;
+    gap: 8px;
+    padding: 16px 16px 24px;
+    border-top: 1px solid var(--pr-grey-main);
   }
+  .cb-section--top {
+    border-top: none;
+  }
+  .cb-close-row { display: flex; justify-content: flex-end; }
+  .cb-close {
+    width: 24px; height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--pr-grey-middle);
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: color 0.15s;
+  }
+  .cb-close svg { width: 16px; height: 16px; display: block; pointer-events: none; }
+  .cb-close:hover { color: var(--pr-white); }
+  .cb-close:focus-visible { outline: 2px solid var(--pr-purple); outline-offset: 0; }
+  .cb-title {
+    margin: 0;
+    font-family: var(--font-ui);
+    font-size: 14px; line-height: 24px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    color: var(--pr-grey-middle);
+  }
+  .cb-row { display: flex; gap: 8px; }
+  .control-frame .frame-btn { height: 30px; }
+  /* Channel columns at the design's 130 px: 66 bar + 8 + 24 label + 8 + 24 toggle */
+  .control-frame .eq-channel-bar-wrap { height: 66px; }
+  .control-frame .eq-channel-label { line-height: 24px; }
+
+  /* Footer — three centred lines */
+  .cb-footer {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 16px 24px 24px;
+    border-top: 1px solid var(--pr-grey-main);
+    text-align: center;
+    font-family: var(--font-ui); font-size: 14px; line-height: 24px;
+    letter-spacing: 0.01em;
+    color: var(--pr-grey-middle);
+  }
+  .cb-footer a { color: inherit; text-decoration: underline; font-weight: 700; }
+  .cb-footer a:hover { color: var(--pr-white); }
 
   /* "Start microphone" bar */
   .mic-bar {
@@ -318,6 +370,8 @@
   /* Vertical sliders */
   .vslider-row {
     display: flex; justify-content: space-between;
+    flex-wrap: wrap;
+    row-gap: 24px;
     width: 100%;
   }
   .vslider {
@@ -341,7 +395,7 @@
     height: 70px;
     display: flex; justify-content: center;
     cursor: pointer;
-    touch-action: none;
+    touch-action: pan-y;        /* touch on the track scrolls the bar … */
   }
   .vslider-track {
     width: 3px; height: 100%;
@@ -358,7 +412,14 @@
     transform: translateX(-50%);
     cursor: grab;
     transition: box-shadow 0.15s;
-    pointer-events: none;
+    touch-action: none;         /* … only a touch on the thumb drags it */
+  }
+  /* 44 × 44 px invisible touch target around the 16 px thumb */
+  .vslider-thumb::before {
+    content: '';
+    position: absolute;
+    inset: -14px;
+    border-radius: 50%;
   }
   .vslider-track-wrap:hover .vslider-thumb { box-shadow: 0 0 0 4px rgba(180,158,229,0.20); }
   .vslider-track-wrap.dragging { cursor: grabbing; }
@@ -368,73 +429,6 @@
     position: absolute; opacity: 0; pointer-events: none;
     width: 0; height: 0;
   }
-
-  /* ────────────────────────────────────────────────────────────────────
-     Pages — the middle section of the control panel hosts three screens:
-     default audio controls, frequency range, and background colour. Only
-     one is visible at a time; the user switches with the paging buttons
-     below. No swipe gesture, so touch-dragging a slider never flips pages.
-     ──────────────────────────────────────────────────────────────────── */
-  .pages-container {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-  .pages-scroll {
-    width: 100%;
-    height: 130px;                       /* kept constant so panel height never jumps */
-    overflow: hidden;
-    display: flex;
-  }
-  .page {
-    flex: 0 0 100%;
-    min-width: 100%;
-    display: none;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-  }
-  .page.active { display: flex; }
-  .page-placeholder {
-    display: flex; flex-direction: column; align-items: center; gap: 4px;
-    color: var(--pr-grey-middle);
-    font-family: var(--font-ui);
-    font-size: 14px;
-    line-height: 24px;
-  }
-  .page-placeholder-hint {
-    font-size: 12px;
-    opacity: 0.5;
-  }
-
-  /* Paging buttons — 32 × 32 px touch targets, each with an 8 px dot.
-     Active page: white dot; others: grey. */
-  .pages-dots {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-  }
-  .pages-dot {
-    width: 32px; height: 32px;
-    display: flex; align-items: center; justify-content: center;
-    background: transparent;
-    border: none;
-    padding: 0;
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-  }
-  .pages-dot::before {
-    content: '';
-    width: 8px; height: 8px;
-    border-radius: 50%;
-    background: var(--pr-grey-middle);
-    transition: background 0.15s;
-  }
-  .pages-dot:hover::before { background: #b5b7c0; }
-  .pages-dot.active::before { background: white; }
-  .pages-dot:focus-visible { outline: 2px solid var(--pr-purple); outline-offset: -4px; border-radius: 4px; }
 
   /* ────────────────────────────────────────────────────────────────────
      Background colour picker (HSV)
@@ -448,14 +442,13 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
+    gap: 24px;
     width: 100%;
     /* 8 px horizontal padding reserves space for a FULL thumb half-width
        (16 px thumb → 8 px per side) overhanging the picker. That lets the
        user drag the thumb exactly into the extreme corners (reaching pure
        black at bottom-left/right, pure white at top-left) without the
        outer ring being clipped by the parent .page { overflow: hidden }. */
-    padding: 0 8px;
     box-sizing: border-box;
   }
   .bgcolor-label {
@@ -466,10 +459,10 @@
   }
   .bgcolor-sv-area {
     width: 100%;
-    height: 60px;
+    height: 100px;
     position: relative;
     cursor: crosshair;
-    touch-action: none;
+    touch-action: pan-y;
     border-radius: 4px;
     background:
       linear-gradient(to top, rgba(0,0,0,1), rgba(0,0,0,0)),
@@ -487,15 +480,21 @@
     box-sizing: border-box;
     box-shadow: 0 0 2px rgba(0, 0, 0, 0.5);
     transform: translate(-50%, -50%);
-    pointer-events: none;
+    touch-action: none;          /* touching a thumb drags it right away */
+  }
+  .bgcolor-sv-thumb::before,
+  .bgcolor-hue-thumb::before {   /* 40 × 40 px touch target */
+    content: '';
+    position: absolute;
+    inset: -12px;
+    border-radius: 50%;
   }
   .bgcolor-hue-area {
     width: 100%;
-    max-width: 256px;
     height: 12px;
     position: relative;
     cursor: pointer;
-    touch-action: none;
+    touch-action: pan-y;
     border-radius: 6px;
     background: linear-gradient(to right,
       hsl(0, 100%, 50%),
@@ -542,12 +541,11 @@
        are at FREQ_MIN / FREQ_MAX, instead of being clipped by the
        .page { overflow: hidden } boundary. Same approach as the colour
        picker, where .bgcolor reserves 4 px for the thumb's outer ring. */
-    padding: 0 13px;
     box-sizing: border-box;
   }
   .freqrange-area {
     width: 100%;
-    height: 82px;
+    height: 100px;
     background: var(--pr-grey-main);
     border-radius: 4px;
     position: relative;
@@ -575,7 +573,7 @@
     border: none;
     padding: 0;
     cursor: ew-resize;
-    touch-action: none;
+    touch-action: pan-y;        /* a vertical swipe still scrolls the bar */
     transform: translateX(-50%);
     color: var(--pr-purple);          /* PR_Interaction_Main / #B49EE5 */
     transition: color 0.1s;
@@ -602,7 +600,7 @@
      the latter so the pill grows leftwards from the handle). */
   .freqrange-pill {
     position: absolute;
-    top: 29px;
+    top: 38px;
     background: var(--pr-grey-dark);
     color: white;
     padding: 0 4px;
@@ -630,7 +628,6 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 0 8px;                    /* room for the slider thumb at the extremes */
     box-sizing: border-box;
   }
   .bgimage-head {
@@ -645,12 +642,14 @@
   }
   .bgimage-seg {
     display: flex;
+    width: 100%;
     background: var(--pr-grey-main);
     border-radius: 4px;
     padding: 2px;
     gap: 2px;
   }
   .bgimage-seg button {
+    flex: 1;
     font-family: var(--font-ui);
     font-size: 14px;
     line-height: 20px;
@@ -666,7 +665,7 @@
   .bgimage-box {
     position: relative;
     width: 100%;
-    height: 50px;
+    height: 100px;
     border-radius: 4px;
     background-color: var(--pr-grey-main);
     background-position: center;
@@ -693,7 +692,17 @@
     cursor: pointer;
   }
   .bgimage-pill:hover { background: #26272e; }
-  .bgimage-box .bgimage-empty { pointer-events: none; }
+  .bgimage-box .bgimage-empty {
+    pointer-events: none;
+    height: 30px;
+    padding: 0 16px;
+    border-radius: var(--radius-sm);
+    background: var(--pr-purple);
+    color: var(--pr-grey-dark);
+    letter-spacing: 0.01em;
+    display: flex; align-items: center;
+  }
+  .bgimage-box:hover .bgimage-empty { filter: brightness(1.08); }
   .bgimage-box.has-image .bgimage-empty { display: none; }
   .bgimage-actions {
     position: absolute;
@@ -720,7 +729,7 @@
     flex: 1;
     height: 24px;
     cursor: pointer;
-    touch-action: none;
+    touch-action: pan-y;
   }
   .bgimage-scale-wrap::before {          /* the 3 px track, same as the vertical sliders */
     content: '';
@@ -737,14 +746,15 @@
     border-radius: 50%;
     background: var(--pr-purple);
     transform: translate(-50%, -50%);
-    pointer-events: none;
+    touch-action: none;
     transition: box-shadow 0.15s;
   }
+  .bgimage-scale-thumb::before { content: ''; position: absolute; inset: -12px; border-radius: 50%; }
   .bgimage-scale-wrap:hover .bgimage-scale-thumb,
   .bgimage-scale-wrap:focus-visible .bgimage-scale-thumb { box-shadow: 0 0 0 4px rgba(180,158,229,0.20); }
   .bgimage-scale-wrap:focus-visible { outline: none; }
   .bgimage:not(.has-image) .bgimage-seg,
-  .bgimage:not(.has-image) .bgimage-scale { opacity: 0.35; pointer-events: none; }
+  .bgimage:not(.has-image) .bgimage-scale { opacity: 0.5; pointer-events: none; }
 
   .freqrange-no-input {
     position: absolute;
@@ -773,18 +783,11 @@
     color: var(--pr-grey-middle);
   }
 
-  /* Divider lines */
-  .frame-divider {
-    height: 2px;
-    width: 360px;
-    margin: 0 auto;
-    background: var(--pr-grey-main);
-    border-radius: 1px;
-  }
-
   /* EQ row */
   .eq-row {
     display: flex; justify-content: space-between;
+    flex-wrap: wrap;
+    row-gap: 24px;
     width: 100%;
   }
   .eq-channel {
@@ -849,20 +852,6 @@
   }
   .eq-channel.disabled .eq-channel-bar-fill,
   .eq-channel.disabled .eq-channel-bar-peak { opacity: 0.3; }
-
-  /* Frame footer (legal links) */
-  .frame-footer {
-    text-align: center;
-    font-family: var(--font-ui); font-size: 14px; line-height: 30px;
-    color: var(--pr-grey-middle);
-    letter-spacing: 0.01em;
-  }
-  .frame-footer a {
-    color: inherit;
-    text-decoration: underline;
-    font-weight: 700;
-  }
-  .frame-footer a:hover { color: var(--pr-white); }
 
   /* ╭───── Import modal — design from Figma node 17:417 ────────────╮ */
   .import-modal {
@@ -1013,62 +1002,11 @@
   }
 
 
-  /* ── Responsive: viewports under 400 px ───────────────────────────────
-     The mixer collapses from 6 channels-per-row to 3 channels-per-row.
-     Buttons stack vertically (Trails/Hide UI) or wrap to a 2x2 grid
-     (Set buttons + Import). Slider and EQ rows wrap to two rows of three.
-     The frame width itself already shrinks via .control-frame's max-width;
-     this block only rearranges the row contents. */
-  @media (max-width: 400px) {
-    /* Pin the panel at a fixed narrow width — 220 px gives each of the
-       three channels ~62.7 px (188 px inner ÷ 3), which comfortably fits
-       the EQ toggle (45 px) and the widest label ("Rotate") with their
-       8 px channel padding. The original Figma spec at 212 px / 60 px per
-       channel was a hair too tight after sub-pixel rounding. */
-    .control-frame {
-      width: 220px;
-    }
-
-    /* Trails / Hide UI — stack vertically, one button per row */
-    .frame-button-row--actions {
-      flex-direction: column;
-    }
-
-    /* Set 1 / 2 / 3 / Import — wrap into a 2 x 2 grid.
-       50% minus half the row gap so two buttons + gap fit one row exactly. */
-    .frame-button-row--sets {
-      flex-wrap: wrap;
-    }
-    .frame-button-row--sets > .frame-btn {
-      flex: 0 1 calc(50% - 4px);
-    }
-
-    /* Vertical sliders + EQ toggles — wrap into two rows of three.
-       Each item takes 1/3 of the row width; the fixed 60 px width is overridden. */
-    .vslider-row,
-    .eq-row {
-      flex-wrap: wrap;
-      row-gap: 8px;
-    }
-    /* The pages container grows to accommodate the taller slider page
-       (two wrapped rows). Other pages are shorter but centred vertically. */
-    .pages-scroll {
-      height: 268px;
-    }
-    .vslider,
-    .eq-channel {
-      flex: 0 0 calc(100% / 3);
-      width: auto;
-      /* Allow flex-basis to win over min-content when text/toggle widths
-         would otherwise push the channel past 1/3 of the row. */
-      min-width: 0;
-    }
-
-    /* Dividers fill the (now narrower) inner content area */
-    .frame-divider {
-      width: 100%;
-      margin: 0;
-    }
+  /* ── Small screens: the bar overlays the stage instead of pushing it.
+     On a phone the stage would otherwise shrink to a sliver; the X button
+     slides the bar away for an unobstructed view. ── */
+  @media (max-width: 600px) {
+    :root { --stage-left: 0px; }
   }
 </style>
 
@@ -1148,186 +1086,175 @@
 <div class="grid" id="grid"></div>
 
 <!-- Floating, draggable control frame -->
-<div class="control-frame" id="controlFrame">
-  <!-- Drag handle (mixer-style pull-tab at the top) -->
-  <div class="frame-drag-bar" id="frameHandle" aria-label="Drag to reposition" role="separator">
-    <div class="frame-drag-grip"></div>
-  </div>
-
-  <div class="frame-body">
-    <!-- Start microphone bar -->
-    <button type="button" class="mic-bar" id="startBtn">
-      <span id="micLabel">Start microphone</span>
-      <span class="status-dot" id="statusDot"></span>
-    </button>
-
-    <!-- Buttons row 1: Trails 1 / Trails 2 / Hide UI -->
-    <div class="frame-button-row frame-button-row--actions">
-      <button type="button" class="frame-btn" data-trails-mode="1" title="Smooth phosphor-persistence trails">
-        <span>Trails 1</span>
-        <svg class="frame-btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-          <path d="M13.5 4.5L6 12L2.5 8.5L3.91 7.09L6 9.17L12.09 3.09L13.5 4.5Z"/>
-        </svg>
-      </button>
-      <button type="button" class="frame-btn" data-trails-mode="2" title="Classic cut-out trails">
-        <span>Trails 2</span>
-        <svg class="frame-btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-          <path d="M13.5 4.5L6 12L2.5 8.5L3.91 7.09L6 9.17L12.09 3.09L13.5 4.5Z"/>
-        </svg>
-      </button>
-      <button type="button" class="frame-btn" id="presentBtn" title="Hide UI">
-        <span>Hide UI</span>
+<aside class="control-frame" id="controlFrame" aria-label="PixRecorder controls">
+  <!-- Close + microphone -->
+  <section class="cb-section cb-section--top">
+    <div class="cb-close-row">
+      <button type="button" class="cb-close" id="presentBtn" aria-label="Hide controls" title="Hide controls (Esc)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3L13 13M13 3L3 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>
       </button>
     </div>
+    <button type="button" class="mic-bar" id="startBtn">
+    <span id="micLabel">Start microphone</span>
+    <span class="status-dot" id="statusDot"></span>
+    </button>
+  </section>
 
-    <!-- Buttons row 2: Set 1 / Set 2 / Set 3 / Import -->
-    <div class="frame-button-row frame-button-row--sets">
-      <button type="button" class="frame-btn active" data-set="1" title="Use Set 1">
-        <span>Set 1</span>
+  <section class="cb-section" aria-labelledby="cbSetsTitle">
+    <h2 class="cb-title" id="cbSetsTitle">Image sets</h2>
+    <div class="cb-row">
+      <button type="button" class="frame-btn active" data-set="1" title="Use image set 1">
+        <span>#1</span>
         <svg class="frame-btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
           <path d="M13.5 4.5L6 12L2.5 8.5L3.91 7.09L6 9.17L12.09 3.09L13.5 4.5Z"/>
         </svg>
       </button>
-      <button type="button" class="frame-btn" data-set="2" title="Use Set 2">
-        <span>Set 2</span>
+      <button type="button" class="frame-btn" data-set="2" title="Use image set 2">
+        <span>#2</span>
         <svg class="frame-btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
           <path d="M13.5 4.5L6 12L2.5 8.5L3.91 7.09L6 9.17L12.09 3.09L13.5 4.5Z"/>
         </svg>
       </button>
-      <button type="button" class="frame-btn" data-set="3" title="Use Set 3">
-        <span>Set 3</span>
+      <button type="button" class="frame-btn" data-set="3" title="Use image set 3">
+        <span>#3</span>
         <svg class="frame-btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
           <path d="M13.5 4.5L6 12L2.5 8.5L3.91 7.09L6 9.17L12.09 3.09L13.5 4.5Z"/>
         </svg>
       </button>
-      <button type="button" class="frame-btn" id="importBtn" title="Import custom icons">
+    </div>
+    <div class="cb-row">
+      <button type="button" class="frame-btn" id="importBtn" title="Import custom images">
         <span>Import</span>
       </button>
     </div>
+  </section>
 
-    <!-- Vertical sliders -->
-    <!-- Three swipeable pages: audio sliders, frequency range (placeholder), background colour -->
-    <div class="pages-container">
-      <div class="pages-scroll" id="pagesScroll">
-        <div class="page active" data-page="default">
-          <div class="vslider-row">
-          <div class="vslider">
-            <span class="vslider-value" id="sensValue">50</span>
-            <div class="vslider-track-wrap"><div class="vslider-track"></div><div class="vslider-thumb"></div></div>
-            <span class="vslider-label">Gain</span>
-            <input type="range" id="sensSlider" min="10" max="100" value="50" step="1">
-          </div>
-          <div class="vslider">
-            <span class="vslider-value" id="scaleValue">50</span>
-            <div class="vslider-track-wrap"><div class="vslider-track"></div><div class="vslider-thumb"></div></div>
-            <span class="vslider-label">Scale</span>
-            <input type="range" id="scaleSlider" min="1" max="100" value="50" step="1">
-          </div>
-          <div class="vslider">
-            <span class="vslider-value" id="xValue">100</span>
-            <div class="vslider-track-wrap"><div class="vslider-track"></div><div class="vslider-thumb"></div></div>
-            <span class="vslider-label">X</span>
-            <input type="range" id="xSlider" min="0" max="100" value="100" step="1">
-          </div>
-          <div class="vslider">
-            <span class="vslider-value" id="yValue">50</span>
-            <div class="vslider-track-wrap"><div class="vslider-track"></div><div class="vslider-thumb"></div></div>
-            <span class="vslider-label">Y</span>
-            <input type="range" id="ySlider" min="0" max="100" value="50" step="1">
-          </div>
-          <div class="vslider">
-            <span class="vslider-value" id="sineValue">0</span>
-            <div class="vslider-track-wrap"><div class="vslider-track"></div><div class="vslider-thumb"></div></div>
-            <span class="vslider-label">Sinus</span>
-            <input type="range" id="sineSlider" min="0" max="100" value="0" step="1">
-          </div>
-          <div class="vslider">
-            <span class="vslider-value" id="rotValue">0</span>
-            <div class="vslider-track-wrap"><div class="vslider-track"></div><div class="vslider-thumb"></div></div>
-            <span class="vslider-label">Rotate</span>
-            <input type="range" id="rotSlider" min="0" max="100" value="0" step="1">
-          </div>
-          </div>
-        </div>
-        <div class="page" data-page="frequency">
-          <div class="freqrange">
-            <div class="freqrange-area no-signal" id="freqrangeArea">
-              <canvas class="freqrange-canvas" id="freqrangeCanvas"></canvas>
-              <div class="freqrange-no-input"><span>No audio input</span></div>
-              <div class="freqrange-pill" id="freqrangePill">—</div>
-              <button class="freqrange-handle freqrange-handle--low" id="freqrangeHandleLow" type="button" title="Low frequency boundary" aria-label="Low frequency boundary">
-                <svg viewBox="0 0 26 21" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><polygon points="13,0 26,21 0,21"/></svg>
-              </button>
-              <button class="freqrange-handle freqrange-handle--high" id="freqrangeHandleHigh" type="button" title="High frequency boundary" aria-label="High frequency boundary">
-                <svg viewBox="0 0 26 21" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><polygon points="13,0 26,21 0,21"/></svg>
-              </button>
-            </div>
-            <span class="freqrange-label">Frequency range</span>
-          </div>
-        </div>
-        <div class="page" data-page="bgcolor">
-          <div class="bgcolor">
-            <span class="bgcolor-label">Background color</span>
-            <div class="bgcolor-sv-area" id="bgcolorSvArea">
-              <div class="bgcolor-sv-thumb" id="bgcolorSvThumb"></div>
-            </div>
-            <div class="bgcolor-hue-area" id="bgcolorHueArea">
-              <div class="bgcolor-hue-thumb" id="bgcolorHueThumb"></div>
-            </div>
-          </div>
-        </div>
-        <div class="page" data-page="bgimage">
-          <div class="bgimage" id="bgimage">
-            <div class="bgimage-head">
-              <span class="bgimage-label">Background image</span>
-              <div class="bgimage-seg" role="group" aria-label="Image size">
-                <button type="button" class="active" data-bgimage-mode="fill" aria-pressed="true">Fill</button>
-                <button type="button" data-bgimage-mode="original" aria-pressed="false">Original</button>
-              </div>
-            </div>
-            <div class="bgimage-box" id="bgimageBox" role="button" tabindex="0" aria-label="Choose background image">
-              <span class="bgimage-pill bgimage-empty">Choose image</span>
-              <div class="bgimage-actions">
-                <button type="button" class="bgimage-pill" id="bgimageReplace">Replace</button>
-                <button type="button" class="bgimage-pill" id="bgimageRemove">Remove</button>
-              </div>
-            </div>
-            <div class="bgimage-scale">
-              <span class="bgimage-scale-label">Scale</span>
-              <div class="bgimage-scale-wrap" id="bgimageScale" role="slider" tabindex="0"
-                   aria-label="Background image scale" aria-valuemin="25" aria-valuemax="400" aria-valuenow="100">
-                <div class="bgimage-scale-thumb" id="bgimageScaleThumb"></div>
-              </div>
-              <span class="bgimage-scale-value" id="bgimageScaleValue">100 %</span>
-            </div>
-            <input type="file" id="bgimageInput" accept="image/*" hidden>
-          </div>
-        </div>
+  <section class="cb-section" aria-labelledby="cbTrailsTitle">
+    <h2 class="cb-title" id="cbTrailsTitle">Trails</h2>
+    <div class="cb-row">
+      <button type="button" class="frame-btn" data-trails-mode="1" title="Smooth, fading trails">
+        <span>Smooth</span>
+        <svg class="frame-btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M13.5 4.5L6 12L2.5 8.5L3.91 7.09L6 9.17L12.09 3.09L13.5 4.5Z"/>
+        </svg>
+      </button>
+      <button type="button" class="frame-btn" data-trails-mode="2" title="Rough cut-out trails">
+        <span>Rough</span>
+        <svg class="frame-btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M13.5 4.5L6 12L2.5 8.5L3.91 7.09L6 9.17L12.09 3.09L13.5 4.5Z"/>
+        </svg>
+      </button>
+    </div>
+  </section>
+
+  <section class="cb-section" aria-labelledby="cbBehaviourTitle">
+    <h2 class="cb-title" id="cbBehaviourTitle">Behaviour</h2>
+    <div class="vslider-row">
+      <div class="vslider">
+      <span class="vslider-value" id="sensValue">50</span>
+      <div class="vslider-track-wrap"><div class="vslider-track"></div><div class="vslider-thumb"></div></div>
+      <span class="vslider-label">Gain</span>
+      <input type="range" id="sensSlider" min="10" max="100" value="50" step="1">
       </div>
-      <div class="pages-dots" id="pagesDots">
-        <button class="pages-dot active" type="button" data-page-index="0" aria-label="Default controls" title="Default controls"></button>
-        <button class="pages-dot" type="button" data-page-index="1" aria-label="Frequency range" title="Frequency range"></button>
-        <button class="pages-dot" type="button" data-page-index="2" aria-label="Background color" title="Background color"></button>
-        <button class="pages-dot" type="button" data-page-index="3" aria-label="Background image" title="Background image"></button>
+      <div class="vslider">
+      <span class="vslider-value" id="scaleValue">50</span>
+      <div class="vslider-track-wrap"><div class="vslider-track"></div><div class="vslider-thumb"></div></div>
+      <span class="vslider-label">Scale</span>
+      <input type="range" id="scaleSlider" min="1" max="100" value="50" step="1">
+      </div>
+      <div class="vslider">
+      <span class="vslider-value" id="xValue">100</span>
+      <div class="vslider-track-wrap"><div class="vslider-track"></div><div class="vslider-thumb"></div></div>
+      <span class="vslider-label">X</span>
+      <input type="range" id="xSlider" min="0" max="100" value="100" step="1">
+      </div>
+      <div class="vslider">
+      <span class="vslider-value" id="yValue">50</span>
+      <div class="vslider-track-wrap"><div class="vslider-track"></div><div class="vslider-thumb"></div></div>
+      <span class="vslider-label">Y</span>
+      <input type="range" id="ySlider" min="0" max="100" value="50" step="1">
+      </div>
+      <div class="vslider">
+      <span class="vslider-value" id="sineValue">0</span>
+      <div class="vslider-track-wrap"><div class="vslider-track"></div><div class="vslider-thumb"></div></div>
+      <span class="vslider-label">Sinus</span>
+      <input type="range" id="sineSlider" min="0" max="100" value="0" step="1">
+      </div>
+      <div class="vslider">
+      <span class="vslider-value" id="rotValue">0</span>
+      <div class="vslider-track-wrap"><div class="vslider-track"></div><div class="vslider-thumb"></div></div>
+      <span class="vslider-label">Rotate</span>
+      <input type="range" id="rotSlider" min="0" max="100" value="0" step="1">
       </div>
     </div>
+  </section>
 
-    <div class="frame-divider"></div>
-
-    <!-- EQ row with toggle switches per channel -->
+  <section class="cb-section" aria-labelledby="cbChannelsTitle">
+    <h2 class="cb-title" id="cbChannelsTitle">Channels</h2>
     <div class="eq-row" id="eqRow"></div>
+  </section>
 
-    <div class="frame-divider"></div>
-
-    <!-- Footer (legal links) -->
-    <div class="frame-footer">
-      © <a href="https://www.h2d2.de/en" target="_blank" rel="noopener noreferrer">H2D2</a> 2026 &nbsp;•&nbsp;
-      <a href="https://www.h2d2.de/en/imprint/" target="_blank" rel="noopener noreferrer">Imprint</a> &nbsp;•&nbsp;
-      <a href="https://www.h2d2.de/en/legal-notice/" target="_blank" rel="noopener noreferrer">Legal notice</a>
+  <section class="cb-section" aria-labelledby="cbBgColorTitle">
+    <h2 class="cb-title" id="cbBgColorTitle">Background color</h2>
+    <div class="bgcolor">
+      <div class="bgcolor-sv-area" id="bgcolorSvArea">
+      <div class="bgcolor-sv-thumb" id="bgcolorSvThumb"></div>
+      </div>
+      <div class="bgcolor-hue-area" id="bgcolorHueArea">
+      <div class="bgcolor-hue-thumb" id="bgcolorHueThumb"></div>
+      </div>
     </div>
-  </div>
-</div>
+  </section>
 
+  <section class="cb-section" aria-labelledby="cbFreqTitle">
+    <h2 class="cb-title" id="cbFreqTitle">Frequency range</h2>
+    <div class="freqrange">
+      <div class="freqrange-area no-signal" id="freqrangeArea">
+      <canvas class="freqrange-canvas" id="freqrangeCanvas"></canvas>
+      <div class="freqrange-no-input"><span>No audio input</span></div>
+      <div class="freqrange-pill" id="freqrangePill">—</div>
+      <button class="freqrange-handle freqrange-handle--low" id="freqrangeHandleLow" type="button" title="Low frequency boundary" aria-label="Low frequency boundary">
+      <svg viewBox="0 0 26 21" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><polygon points="13,0 26,21 0,21"/></svg>
+      </button>
+      <button class="freqrange-handle freqrange-handle--high" id="freqrangeHandleHigh" type="button" title="High frequency boundary" aria-label="High frequency boundary">
+      <svg viewBox="0 0 26 21" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><polygon points="13,0 26,21 0,21"/></svg>
+      </button>
+      </div>
+    </div>
+  </section>
+
+  <section class="cb-section" aria-labelledby="cbBgImageTitle">
+    <h2 class="cb-title" id="cbBgImageTitle">Background image</h2>
+    <div class="bgimage" id="bgimage">
+      <div class="bgimage-box" id="bgimageBox" role="button" tabindex="0" aria-label="Choose background image">
+      <span class="bgimage-pill bgimage-empty">Choose image</span>
+      <div class="bgimage-actions">
+      <button type="button" class="bgimage-pill" id="bgimageReplace">Replace</button>
+      <button type="button" class="bgimage-pill" id="bgimageRemove">Remove</button>
+      </div>
+      </div>
+      <div class="bgimage-seg" role="group" aria-label="Image size">
+      <button type="button" class="active" data-bgimage-mode="fill" aria-pressed="true">Fill</button>
+      <button type="button" data-bgimage-mode="original" aria-pressed="false">Original</button>
+      </div>
+      <div class="bgimage-scale">
+      <span class="bgimage-scale-label">Scale</span>
+      <div class="bgimage-scale-wrap" id="bgimageScale" role="slider" tabindex="0"
+      aria-label="Background image scale" aria-valuemin="25" aria-valuemax="400" aria-valuenow="100">
+      <div class="bgimage-scale-thumb" id="bgimageScaleThumb"></div>
+      </div>
+      <span class="bgimage-scale-value" id="bgimageScaleValue">100 %</span>
+      </div>
+      <input type="file" id="bgimageInput" accept="image/*" hidden>
+    </div>
+  </section>
+
+  <footer class="cb-footer">
+    <div>© <a href="https://www.h2d2.de/en" target="_blank" rel="noopener noreferrer">H2D2</a> 2026</div>
+    <div><a href="https://www.h2d2.de/en/imprint/" target="_blank" rel="noopener noreferrer">Imprint</a></div>
+    <div><a href="https://www.h2d2.de/en/legal-notice/" target="_blank" rel="noopener noreferrer">Legal notice</a></div>
+  </footer>
+</aside>
 <!-- Import modal: open via the "Import" button in the control frame -->
 <div class="import-modal" id="importModal" aria-hidden="true">
   <div class="import-modal-backdrop" id="importModalBackdrop"></div>
@@ -2156,10 +2083,24 @@ function setupVerticalSlider(container) {
   // Alt-Tab away). That was the "stuck at dragging" bug where the slider
   // followed the cursor on subsequent hover.
   let activePointerId = null;
-  function setFromClientY(clientY) {
-    input.value = valueFromClientY(clientY);
+  // Touch drags are relative: the value moves by the finger's travel from
+  // where the thumb was, so grabbing the thumb never makes it jump.
+  let touchDrag = null;   // { startY, startValue } while a touch drag runs
+  function setValue(v) {
+    const min = parseFloat(input.min), max = parseFloat(input.max);
+    input.value = Math.round(Math.max(min, Math.min(max, v)));
     input.dispatchEvent(new Event('input', { bubbles: true }));
     updateVisual();
+  }
+  function setFromClientY(clientY) {
+    if (touchDrag) {
+      const usable = trackWrap.offsetHeight - thumb.offsetHeight;
+      const min = parseFloat(input.min), max = parseFloat(input.max);
+      const dv = usable > 0 ? -(clientY - touchDrag.startY) / usable * (max - min) : 0;
+      setValue(touchDrag.startValue + dv);
+    } else {
+      setValue(valueFromClientY(clientY));
+    }
   }
   function onMove(e) {
     if (e.pointerId !== activePointerId) return;
@@ -2171,6 +2112,7 @@ function setupVerticalSlider(container) {
   function onUp(e) {
     if (e.pointerId !== activePointerId) return;
     activePointerId = null;
+    touchDrag = null;
     trackWrap.classList.remove('dragging');
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
@@ -2180,10 +2122,16 @@ function setupVerticalSlider(container) {
   trackWrap.addEventListener('pointerdown', (e) => {
     // Only primary button — left mouse / first touch / pen tip
     if (e.button !== 0) return;
+    // Touch: a finger on the track is a scroll gesture for the bar, not a
+    // slider change. Only a touch on the thumb (44 px target) grabs it.
+    if (e.pointerType === 'touch') {
+      if (!e.target.closest('.vslider-thumb')) return;
+      touchDrag = { startY: e.clientY, startValue: parseFloat(input.value) };
+    }
     activePointerId = e.pointerId;
     trackWrap.classList.add('dragging');
     trackWrap.setPointerCapture(e.pointerId);
-    setFromClientY(e.clientY);
+    if (!touchDrag) setFromClientY(e.clientY);   // mouse/pen: jump to the click
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
@@ -2272,7 +2220,7 @@ function applyLayoutSpread() {
   // the layout is structurally symmetric: channel 0's offset is always the
   // exact negative of channel 5's, and so on, regardless of how the browser
   // chooses to render the surrounding layout.
-  const W = window.innerWidth;
+  const W = stageWidth();
   const naturalStep = W / 6;
   const ICON_HALF = 48;
   const SAFE_MARGIN = 8;
@@ -2636,95 +2584,42 @@ window.addEventListener('drop', (e) => { e.preventDefault(); });
 const presentBtn = document.getElementById('presentBtn');
 const presentHint = document.getElementById('presentHint');
 const frameEl = document.getElementById('controlFrame');
-const handleEl = document.getElementById('frameHandle');
 
-// ── Drag the floating control frame ─────────────────────────────────
-let frameX = 0, frameY = 0;
-// Track the frame-drag via pointerId (null = not dragging). See the
-// slider setup above for the rationale — window-level move/up listeners
-// prevent the "stuck at dragging" bug when the button is released outside
-// the browser window.
-let frameDragPointerId = null;
-let dragOffsetX = 0, dragOffsetY = 0;
-
-function positionFrame(x, y) {
-  // The frame is allowed to move partially off-screen so it stays usable on
-  // small viewports — but never so far that the user can't grab the drag-bar
-  // to pull it back. We keep a minimum visible sliver on every edge.
-  const minVisibleH = 16;   // ≥ half of the 32px-tall drag bar must remain on screen
-  const minVisibleW = 80;   // a horizontal sliver wide enough to see and grab
-  const w = frameEl.offsetWidth;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-
-  const minX = minVisibleW - w;       // far left: only `minVisibleW` of the frame's right side shows
-  const maxX = vw - minVisibleW;      // far right: only `minVisibleW` of the frame's left side shows
-  const minY = -minVisibleH;          // top: drag-bar pokes `minVisibleH` over the top edge at most
-  const maxY = vh - minVisibleH;      // bottom: drag-bar pokes `minVisibleH` above the bottom edge at most
-
-  frameX = Math.max(minX, Math.min(maxX, x));
-  frameY = Math.max(minY, Math.min(maxY, y));
-  frameEl.style.left = frameX + 'px';
-  frameEl.style.top = frameY + 'px';
+// ── Control bar ──────────────────────────────────────────────────
+// The bar is fixed to the left edge. The stage starts right of it
+// (--stage-left), except on narrow screens where the bar overlays it.
+function stageLeft() {
+  return parseFloat(getComputedStyle(document.body).getPropertyValue('--stage-left')) || 0;
+}
+function stageWidth() {
+  return Math.max(0, window.innerWidth - stageLeft());
 }
 
-// Initial position: centered horizontally, anchored 24px from the viewport bottom.
-// On small screens where the frame would be taller than the viewport, fall back
-// to anchoring at the top instead so the drag bar starts visible.
-// Wait one frame so the frame has been laid out and we can measure it.
-requestAnimationFrame(() => {
-  const h = frameEl.offsetHeight;
-  const fits = window.innerHeight >= h + 48;
-  positionFrame(
-    (window.innerWidth - frameEl.offsetWidth) / 2,
-    fits ? window.innerHeight - h - 24 : 8
-  );
-});
-
-function onFrameMove(e) {
-  if (e.pointerId !== frameDragPointerId) return;
-  // Safety: released outside the browser? e.buttons === 0 on mouse → end drag.
-  if (e.pointerType === 'mouse' && e.buttons === 0) { onFrameUp(e); return; }
-  positionFrame(e.clientX - dragOffsetX, e.clientY - dragOffsetY);
-}
-function onFrameUp(e) {
-  if (e.pointerId !== frameDragPointerId) return;
-  frameDragPointerId = null;
-  handleEl.classList.remove('dragging');
-  window.removeEventListener('pointermove', onFrameMove);
-  window.removeEventListener('pointerup', onFrameUp);
-  window.removeEventListener('pointercancel', onFrameUp);
-  try { handleEl.releasePointerCapture(e.pointerId); } catch (_) {}
-}
-handleEl.addEventListener('pointerdown', (e) => {
-  // Don't initiate a drag when interacting with a control inside the handle
-  if (e.target.closest('button, input, a, .status-dot')) return;
-  // Only primary button — left mouse / first touch / pen tip
-  if (e.button !== 0) return;
-  frameDragPointerId = e.pointerId;
-  dragOffsetX = e.clientX - frameX;
-  dragOffsetY = e.clientY - frameY;
-  handleEl.classList.add('dragging');
-  handleEl.setPointerCapture(e.pointerId);
-  window.addEventListener('pointermove', onFrameMove);
-  window.addEventListener('pointerup', onFrameUp);
-  window.addEventListener('pointercancel', onFrameUp);
-  e.preventDefault();
-});
-
-// Keep the frame on screen when the viewport resizes
-window.addEventListener('resize', () => positionFrame(frameX, frameY));
+// Time of the bar's last scroll movement. Taps on colour areas / sliders
+// that land right after a scroll (e.g. a finger stopping a fling) are
+// ignored, so stopping a scroll never changes a value.
+let lastBarScroll = 0;
+frameEl.addEventListener('scroll', () => { lastBarScroll = performance.now(); }, { passive: true });
+function scrolledRecently() { return performance.now() - lastBarScroll < 350; }
 
 // ── Hide / show the frame ───────────────────────────────────────────
 let hintTimeout;
+function relayoutStage() {
+  // Stage width changed → let everything that measures it re-run
+  window.dispatchEvent(new Event('resize'));
+}
 function hideFrame() {
   frameEl.classList.add('hidden');
+  document.body.classList.add('ui-hidden');
+  relayoutStage();
   presentHint.classList.add('show');
   clearTimeout(hintTimeout);
   hintTimeout = setTimeout(() => presentHint.classList.remove('show'), 2500);
 }
 function showFrame() {
   frameEl.classList.remove('hidden');
+  document.body.classList.remove('ui-hidden');
+  relayoutStage();
   presentHint.classList.remove('show');
 }
 
@@ -2754,12 +2649,12 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// A click or tap on the stage (outside the control frame) toggles visibility:
-// hides the frame when it's visible, brings it back when it's hidden.
+// A click or tap on the stage brings the hidden bar back. It no longer
+// hides it — that's what the X button (and Esc) are for — so a stray
+// click on the stage never takes the controls away.
 document.addEventListener('click', (e) => {
-  if (e.target.closest('.control-frame, .import-modal')) return;   // clicks inside the frame or modal: ignore
+  if (e.target.closest('.control-frame, .import-modal')) return;
   if (frameEl.classList.contains('hidden')) showFrame();
-  else hideFrame();
 });
 
 function resetUI() {
@@ -3211,9 +3106,26 @@ function setupFreqrangeHandle(handle, isLow) {
     updateFreqrangeHandles();
     showPill(isLow ? freqRangeLow : freqRangeHigh);
   }
+  let pending = false, sx = 0, sy = 0;
+  function onPendingMove(e) {
+    if (e.pointerId !== activeId || !pending) return;
+    const dx = Math.abs(e.clientX - sx), dy = Math.abs(e.clientY - sy);
+    if (dy > 6 && dy >= dx) { onUp(e); return; }   // vertical → the bar scrolls
+    if (dx > 6) startDrag(e);                       // horizontal → move the handle
+  }
+  function startDrag(e) {
+    pending = false;
+    window.removeEventListener('pointermove', onPendingMove);
+    handle.classList.add('dragging');
+    try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+    showPill(isLow ? freqRangeLow : freqRangeHigh);
+    window.addEventListener('pointermove', onMove);
+  }
   function onUp(e) {
     if (e.pointerId !== activeId) return;
     activeId = null;
+    pending = false;
+    window.removeEventListener('pointermove', onPendingMove);
     handle.classList.remove('dragging');
     freqrangePill.classList.remove('active');
     window.removeEventListener('pointermove', onMove);
@@ -3224,12 +3136,16 @@ function setupFreqrangeHandle(handle, isLow) {
   handle.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     activeId = e.pointerId;
-    handle.classList.add('dragging');
-    try { handle.setPointerCapture(e.pointerId); } catch (_) {}
-    showPill(isLow ? freqRangeLow : freqRangeHigh);
-    window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
+    if (e.pointerType === 'touch') {
+      // Wait until the finger shows its intent — a vertical swipe that
+      // starts on a handle scrolls the bar instead of nudging the range.
+      pending = true; sx = e.clientX; sy = e.clientY;
+      window.addEventListener('pointermove', onPendingMove);
+      return;
+    }
+    startDrag(e);
     e.preventDefault();
   });
 }
@@ -3249,29 +3165,6 @@ syncFreqrangeLayout();
 requestAnimationFrame(syncFreqrangeLayout);
 window.addEventListener('load', syncFreqrangeLayout);
 window.addEventListener('resize', syncFreqrangeLayout);
-
-// ──────────────────────────────────────────────────────────────────────
-// Pages — switched only via the paging buttons (no swipe, so slider touch
-// drags never flip pages). Hidden pages are display: none, so their
-// size-dependent layout (spectrum canvas, triangle handles, colour-picker
-// thumbs) is re-synced right after a page becomes visible.
-// ──────────────────────────────────────────────────────────────────────
-const pageEls = Array.from(document.querySelectorAll('.pages-scroll .page'));
-const pagesDots = Array.from(document.querySelectorAll('.pages-dot'));
-
-function showPage(idx) {
-  pageEls.forEach((p, i) => p.classList.toggle('active', i === idx));
-  pagesDots.forEach((d, i) => {
-    const on = i === idx;
-    d.classList.toggle('active', on);
-    d.setAttribute('aria-current', on ? 'true' : 'false');
-  });
-  syncFreqrangeLayout();
-  applyBgColor();
-}
-pagesDots.forEach((dot, i) => {
-  dot.addEventListener('click', () => showPage(i));
-});
 
 // ──────────────────────────────────────────────────────────────────────
 // Background colour picker — HSV model.
@@ -3344,31 +3237,70 @@ function applyBgColor() {
   bgcolorHueThumb.style.background = 'hsl(' + bgHue + ', 100%, 50%)';
 }
 
-function setupBgColorArea(area, applyFromEvent) {
+// Shared drag plumbing for the colour pickers and the image-scale slider.
+// Mouse / pen: press = set, drag = follow (unchanged).
+// Touch, inside the scrollable bar:
+//   • finger on the thumb (opts.thumb) → drags immediately
+//   • finger elsewhere → wait for intent:
+//       mostly vertical movement   → it's a scroll; we let go, nothing changes
+//       mostly horizontal movement → it's a drag; follow from then on
+//       lift without movement      → a tap sets the value (unless the bar
+//                                    was scrolling a moment ago)
+function setupBgColorArea(area, applyFromEvent, opts = {}) {
   if (!area) return;
+  const thumb = opts.thumb || null;
+  const SLOP = 6;                    // px before a touch counts as a gesture
   let activeId = null;
+  let mode = null;                   // 'drag' | 'pending'
+  let sx = 0, sy = 0;
+
+  function cleanup(e) {
+    activeId = null;
+    mode = null;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onCancel);
+    try { if (e) area.releasePointerCapture(e.pointerId); } catch (_) {}
+  }
+  function beginDrag(e) {
+    mode = 'drag';
+    try { area.setPointerCapture(e.pointerId); } catch (_) {}
+    applyFromEvent(e);
+  }
   function onMove(e) {
     if (e.pointerId !== activeId) return;
     if (e.pointerType === 'mouse' && e.buttons === 0) { onUp(e); return; }
+    if (mode === 'pending') {
+      const dx = Math.abs(e.clientX - sx), dy = Math.abs(e.clientY - sy);
+      if (dy > SLOP && dy >= dx) { cleanup(e); return; }   // scroll wins
+      if (dx > SLOP) beginDrag(e);                          // horizontal drag
+      return;
+    }
     applyFromEvent(e);
   }
   function onUp(e) {
     if (e.pointerId !== activeId) return;
-    activeId = null;
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
-    window.removeEventListener('pointercancel', onUp);
-    try { area.releasePointerCapture(e.pointerId); } catch (_) {}
+    if (mode === 'pending' && !scrolledRecently()) applyFromEvent(e);   // tap
+    cleanup(e);
+  }
+  function onCancel(e) {
+    if (e.pointerId !== activeId) return;
+    cleanup(e);                      // browser took over (scroll): change nothing
   }
   area.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     activeId = e.pointerId;
-    try { area.setPointerCapture(e.pointerId); } catch (_) {}
-    applyFromEvent(e);
+    sx = e.clientX; sy = e.clientY;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    e.preventDefault();
+    window.addEventListener('pointercancel', onCancel);
+    const onThumb = thumb && thumb.contains(e.target);
+    if (e.pointerType !== 'touch' || onThumb) {
+      beginDrag(e);
+      e.preventDefault();
+    } else {
+      mode = 'pending';              // don't preventDefault: let the bar scroll
+    }
   });
 }
 
@@ -3379,13 +3311,13 @@ setupBgColorArea(bgcolorSvArea, (e) => {
   bgSat = (x / rect.width) * 100;
   bgVal = 100 - (y / rect.height) * 100;
   applyBgColor();
-});
+}, { thumb: bgcolorSvThumb });
 setupBgColorArea(bgcolorHueArea, (e) => {
   const rect = bgcolorHueArea.getBoundingClientRect();
   const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
   bgHue = (x / rect.width) * 360;
   applyBgColor();
-});
+}, { thumb: bgcolorHueThumb });
 
 // First paint — may be called before layout settles (clientWidth = 0),
 // which the pixel clamp inside applyBgColor handles gracefully by skipping
@@ -3432,7 +3364,7 @@ window.addEventListener('resize', applyBgColor);
 
   function applyStageSize() {
     if (!currentUrl || !natW || !natH) return;
-    const vw = window.innerWidth, vh = window.innerHeight;
+    const vw = stageWidth(), vh = window.innerHeight;
     const base = mode === 'fill' ? Math.max(vw / natW, vh / natH) : 1;
     const k = base * scalePct / 100;
     stageImage.style.backgroundSize =
@@ -3530,7 +3462,7 @@ window.addEventListener('resize', applyBgColor);
     const rect = scaleWrap.getBoundingClientRect();
     const pos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     setScale(posToScale(pos));
-  });
+  }, { thumb: scaleThumb });
   scaleWrap.addEventListener('dblclick', () => setScale(100));   // quick reset
   scaleWrap.addEventListener('keydown', (e) => {
     const step = e.shiftKey ? 0.1 : 0.02;
@@ -3545,10 +3477,9 @@ window.addEventListener('resize', applyBgColor);
   });
 
   window.addEventListener('resize', () => { renderScale(); applyStageSize(); });
-  // The page may be hidden at load (clientWidth 0) — re-render the thumb
-  // whenever its page becomes visible.
-  pagesDots.forEach(d => d.addEventListener('click', () => requestAnimationFrame(renderScale)));
   renderScale();
+  requestAnimationFrame(renderScale);
+  window.addEventListener('load', renderScale);
 })();
 
 // Belt and braces for iOS: cancel selection and long-press context menu
