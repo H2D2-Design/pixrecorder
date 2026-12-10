@@ -249,9 +249,18 @@
     padding: 16px 16px 24px;
     border-top: 1px solid var(--pr-grey-main);
   }
+  /* Close + microphone stay pinned at the top while the bar scrolls.
+     The divider moves from the next section's top to this one's bottom,
+     so it stays visible under the pinned header (same total height). */
   .cb-section--top {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--pr-grey-dark);
     border-top: none;
+    border-bottom: 1px solid var(--pr-grey-main);
   }
+  .cb-section--top + .cb-section { border-top: none; }
   .cb-close-row { display: flex; justify-content: flex-end; }
   .cb-close {
     width: 24px; height: 24px;
@@ -2649,12 +2658,12 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// A click or tap on the stage brings the hidden bar back. It no longer
-// hides it — that's what the X button (and Esc) are for — so a stray
-// click on the stage never takes the controls away.
+// A click or tap on the stage toggles the bar: hides it when visible,
+// brings it back when hidden.
 document.addEventListener('click', (e) => {
   if (e.target.closest('.control-frame, .import-modal')) return;
   if (frameEl.classList.contains('hidden')) showFrame();
+  else hideFrame();
 });
 
 function resetUI() {
