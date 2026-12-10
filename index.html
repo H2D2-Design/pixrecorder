@@ -202,9 +202,11 @@
      ────────────────────────────────────────────────────────── */
   :root {
     --bar-w: 228px;
-    --stage-left: var(--bar-w);   /* where the stage starts */
+    /* The stage always spans the full viewport, whether the bar is shown
+       or not, so icons and background image never shift when the bar is
+       toggled. The bar simply lies on top of the stage's left edge. */
+    --stage-left: 0px;
   }
-  body.ui-hidden { --stage-left: 0px; }
 
   .control-frame {
     position: fixed;
@@ -1011,12 +1013,6 @@
   }
 
 
-  /* ── Small screens: the bar overlays the stage instead of pushing it.
-     On a phone the stage would otherwise shrink to a sliver; the X button
-     slides the bar away for an unobstructed view. ── */
-  @media (max-width: 600px) {
-    :root { --stage-left: 0px; }
-  }
 </style>
 
 <!-- Font preload — kicks off the Nort webfont download in parallel with the HTML parse
@@ -2613,14 +2609,9 @@ function scrolledRecently() { return performance.now() - lastBarScroll < 350; }
 
 // ── Hide / show the frame ───────────────────────────────────────────
 let hintTimeout;
-function relayoutStage() {
-  // Stage width changed → let everything that measures it re-run
-  window.dispatchEvent(new Event('resize'));
-}
 function hideFrame() {
   frameEl.classList.add('hidden');
   document.body.classList.add('ui-hidden');
-  relayoutStage();
   presentHint.classList.add('show');
   clearTimeout(hintTimeout);
   hintTimeout = setTimeout(() => presentHint.classList.remove('show'), 2500);
@@ -2628,7 +2619,6 @@ function hideFrame() {
 function showFrame() {
   frameEl.classList.remove('hidden');
   document.body.classList.remove('ui-hidden');
-  relayoutStage();
   presentHint.classList.remove('show');
 }
 
