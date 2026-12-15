@@ -296,6 +296,13 @@
   /* Export section */
   .export-btn { position: relative; }
   .export-btn.busy { cursor: progress; filter: none; }
+  .export-btn.ready { background: var(--pr-green); }
+  .export-discard {
+    padding: 0; border: none; background: none;
+    font: inherit; color: inherit;
+    text-decoration: underline; cursor: pointer;
+  }
+  .export-discard:hover { color: var(--pr-white); }
   .export-btn.recording::before {          /* pulsing red dot while recording */
     content: '';
     width: 8px; height: 8px;
@@ -3549,10 +3556,18 @@ const GIF_PALETTE_SAMPLES = 10;
   const IDLE_LABEL = label.textContent;
   let busy = false;
 
-  // Paint the current stage into ctx (w × h px, same aspect as the window)
-  function paintStage(ctx, w, h) {
-    const vw = window.innerWidth, vh = window.innerHeight;
-    const k = w / vw;
+  // The stage's on-screen box. Every layer is mapped from its own on-screen
+  // rectangle into this box with ONE uniform scale factor, so nothing can be
+  // stretched — on iOS the window height changes whenever Safari's toolbars
+  // collapse, and layers sized at different moments no longer line up with
+  // window.innerHeight.
+  const stageBox = () => document.getElementById('grid').getBoundingClientRect();
+
+  // Paint the current stage into ctx (w × h px, same aspect as the stage box)
+  function paintStage(ctx, w, h, box) {
+    const k = w / box.width;
+    const X = x => (x - box.left) * k;
+    const Y = y => (y - box.top) * k;
     // 1. stage colour
     ctx.globalAlpha = 1;
     ctx.filter = 'none';
@@ -3561,16 +3576,17 @@ const GIF_PALETTE_SAMPLES = 10;
     // 2. background image, centred on the stage
     const bg = window.getStageImageDraw && window.getStageImageDraw();
     if (bg) {
-      const left = stageLeft();
-      const cx = left + stageWidth() / 2, cy = vh / 2;
-      ctx.drawImage(bg.img, (cx - bg.w / 2) * k, (cy - bg.h / 2) * k, bg.w * k, bg.h * k);
+      const r = document.getElementById('stageImage').getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;   // background-position: center
+      ctx.drawImage(bg.img, X(cx - bg.w / 2), Y(cy - bg.h / 2), bg.w * k, bg.h * k);
     }
     // 3. trails canvas (the icons live in here while trails are on)
     if (trailsMode !== null) {
       ctx.save();
       // Same residue cut as on screen for Trails 1, where supported
       if (trailsMode === 1 && 'filter' in ctx) ctx.filter = 'url(#trails1Cut)';
-      ctx.drawImage(trailsCanvas, 0, 0, w, h);
+      const r = trailsCanvas.getBoundingClientRect();
+      ctx.drawImage(trailsCanvas, X(r.left), Y(r.top), r.width * k, r.height * k);
       ctx.restore();
       return;
     }
@@ -3586,11 +3602,11 @@ const GIF_PALETTE_SAMPLES = 10;
       const r = /rotate\(\s*([-\d.]+)deg\)/.exec(tf);
       const tx = t ? +t[1] : 0, ty = t ? +t[2] : 0;
       const sc = s ? +s[1] : 1, rot = r ? +r[1] : 0;
-      const box = el.parentElement.getBoundingClientRect();   // untransformed icon box
-      const fit = fitAspect(img.naturalWidth, img.naturalHeight, Math.min(box.width, box.height));
+      const ib = el.parentElement.getBoundingClientRect();    // untransformed icon box
+      const fit = fitAspect(img.naturalWidth, img.naturalHeight, Math.min(ib.width, ib.height));
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.translate((box.left + box.width / 2 + tx) * k, (box.top + box.height / 2 + ty) * k);
+      ctx.translate(X(ib.left + ib.width / 2 + tx), Y(ib.top + ib.height / 2 + ty));
       ctx.rotate(rot * Math.PI / 180);
       ctx.scale(sc * k, sc * k);
       ctx.drawImage(img, -fit.w / 2, -fit.h / 2, fit.w, fit.h);
@@ -3610,9 +3626,9 @@ const GIF_PALETTE_SAMPLES = 10;
     if (busy) return;
     busy = true;
     status.textContent = running ? '' : 'Tip: start the microphone so the graphics move.';
-    const vw = window.innerWidth, vh = window.innerHeight;
-    const scale = GIF_MAX_SIDE / Math.max(vw, vh);
-    const w = Math.max(2, Math.round(vw * scale)), h = Math.max(2, Math.round(vh * scale));
+    const box = stageBox();          // fixed for the whole clip → constant frame size
+    const scale = GIF_MAX_SIDE / Math.max(box.width, box.height);
+    const w = Math.max(2, Math.round(box.width * scale)), h = Math.max(2, Math.round(box.height * scale));
     const cv = document.createElement('canvas');
     cv.width = w; cv.height = h;
     const ctx = cv.getContext('2d', { willReadFrequently: true });
@@ -3626,7 +3642,7 @@ const GIF_PALETTE_SAMPLES = 10;
       await nextFrame();
       const now = performance.now();
       if (now - t0 < frames.length * GIF_FRAME_MS) continue;   // not due yet
-      paintStage(ctx, w, h);
+      paintStage(ctx, w, h, box);
       frames.push(ctx.getImageData(0, 0, w, h).data);
       const left = Math.max(1, Math.ceil(GIF_SECONDS - (now - t0) / 1000));
       setLabel('Recording … ' + left, 'recording');
@@ -3659,17 +3675,66 @@ const GIF_PALETTE_SAMPLES = 10;
     const blob = new Blob([gif.bytes()], { type: 'image/gif' });
     const d = new Date(), pad = n => String(n).padStart(2, '0');
     const name = `pixrecorder-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.gif`;
-    const url = URL.createObjectURL(blob);
+    const info = `${w} × ${h} px, ${(blob.size / 1048576).toFixed(1)} MB`;
+    busy = false;
+
+    const file = new File([blob], name, { type: 'image/gif' });
+    if (useShareSheet(file)) {
+      // Phones / tablets: hand the GIF to the system share sheet (Save Image,
+      // Mail, Messages, AirDrop …). share() needs a fresh tap — the record
+      // tap is 5+ s old by now — so the button turns into "Save GIF".
+      ready = file;
+      setLabel(SAVE_LABEL);
+      btn.classList.add('ready');
+      status.textContent = 'Ready: ' + info + ' · ';
+      const discard = document.createElement('button');
+      discard.type = 'button';
+      discard.className = 'export-discard';
+      discard.textContent = 'Discard';
+      discard.addEventListener('click', clearReady);
+      status.appendChild(discard);
+      return;
+    }
+    download(file);
+    status.textContent = 'Saved ' + info;
+    setLabel(IDLE_LABEL);
+  }
+
+  // Share sheet where the device offers one for files (iOS, iPadOS, Android).
+  // Desktops keep the plain download, which works well there.
+  const SAVE_LABEL = 'Save GIF';
+  let ready = null;
+  function useShareSheet(file) {
+    const touch = window.matchMedia('(pointer: coarse)').matches;
+    try { return touch && !!navigator.canShare && navigator.canShare({ files: [file] }); }
+    catch (_) { return false; }
+  }
+  function download(file) {
+    const url = URL.createObjectURL(file);
     const a = document.createElement('a');
-    a.href = url; a.download = name;
+    a.href = url; a.download = file.name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    status.textContent = `Saved ${w} × ${h} px, ${(blob.size / 1048576).toFixed(1)} MB`;
+  }
+  async function shareReady() {
+    const file = ready;
+    try {
+      await navigator.share({ files: [file], title: 'PixRecorder GIF' });
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;      // closed the sheet → keep it ready
+      download(file);                                    // share failed → fall back
+    }
+    clearReady();
+  }
+  function clearReady() {
+    ready = null;
+    btn.classList.remove('ready');
     setLabel(IDLE_LABEL);
-    busy = false;
+    status.textContent = '';
   }
 
   btn.addEventListener('click', () => {
+    if (ready) { shareReady(); return; }
     record().catch(err => {
       console.error('GIF export failed:', err);
       status.textContent = 'Export failed — please try again.';
