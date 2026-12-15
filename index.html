@@ -296,6 +296,13 @@
   /* Export section */
   .export-btn { position: relative; }
   .export-btn.busy { cursor: progress; filter: none; }
+  .export-btn.ready { background: var(--pr-green); }
+  .export-discard {
+    padding: 0; border: none; background: none;
+    font: inherit; color: inherit;
+    text-decoration: underline; cursor: pointer;
+  }
+  .export-discard:hover { color: var(--pr-white); }
   .export-btn.recording::before {          /* pulsing red dot while recording */
     content: '';
     width: 8px; height: 8px;
@@ -310,6 +317,32 @@
     color: var(--pr-grey-middle);
     min-height: 24px;
   }
+
+  /* GIF preview overlay (touch devices without a usable share sheet) */
+  .gif-preview {
+    position: fixed; inset: 0;
+    z-index: 1100;
+    background: rgba(20, 21, 25, 0.92);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 16px;
+    padding: 24px;
+  }
+  .gif-preview-img {
+    max-width: 100%;
+    max-height: 70vh;
+    display: block;
+    -webkit-touch-callout: default;    /* long-press menu: Save to Photos / Share */
+    -webkit-user-select: auto; user-select: auto;
+  }
+  .gif-preview-hint {
+    margin: 0;
+    max-width: 320px;
+    text-align: center;
+    font-family: var(--font-ui); font-size: 14px; line-height: 24px;
+    color: var(--pr-grey-middle);
+  }
+  .gif-preview .gif-preview-close { flex: none; height: 30px; padding: 0 24px; }
 
   /* Footer — three centred lines */
   .cb-footer {
@@ -2657,6 +2690,7 @@ presentBtn.addEventListener('click', hideFrame);
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (window.closeGifPreview && window.closeGifPreview()) return;
     if (importModal.classList.contains('open')) { closeImportModal(); return; }
     if (frameEl.classList.contains('hidden')) showFrame();
     else hideFrame();
@@ -2682,7 +2716,7 @@ document.addEventListener('keydown', (e) => {
 // A click or tap on the stage toggles the bar: hides it when visible,
 // brings it back when hidden.
 document.addEventListener('click', (e) => {
-  if (e.target.closest('.control-frame, .import-modal')) return;
+  if (e.target.closest('.control-frame, .import-modal, .gif-preview')) return;
   if (frameEl.classList.contains('hidden')) showFrame();
   else hideFrame();
 });
@@ -3549,10 +3583,18 @@ const GIF_PALETTE_SAMPLES = 10;
   const IDLE_LABEL = label.textContent;
   let busy = false;
 
-  // Paint the current stage into ctx (w × h px, same aspect as the window)
-  function paintStage(ctx, w, h) {
-    const vw = window.innerWidth, vh = window.innerHeight;
-    const k = w / vw;
+  // The stage's on-screen box. Every layer is mapped from its own on-screen
+  // rectangle into this box with ONE uniform scale factor, so nothing can be
+  // stretched — on iOS the window height changes whenever Safari's toolbars
+  // collapse, and layers sized at different moments no longer line up with
+  // window.innerHeight.
+  const stageBox = () => document.getElementById('grid').getBoundingClientRect();
+
+  // Paint the current stage into ctx (w × h px, same aspect as the stage box)
+  function paintStage(ctx, w, h, box) {
+    const k = w / box.width;
+    const X = x => (x - box.left) * k;
+    const Y = y => (y - box.top) * k;
     // 1. stage colour
     ctx.globalAlpha = 1;
     ctx.filter = 'none';
@@ -3561,16 +3603,17 @@ const GIF_PALETTE_SAMPLES = 10;
     // 2. background image, centred on the stage
     const bg = window.getStageImageDraw && window.getStageImageDraw();
     if (bg) {
-      const left = stageLeft();
-      const cx = left + stageWidth() / 2, cy = vh / 2;
-      ctx.drawImage(bg.img, (cx - bg.w / 2) * k, (cy - bg.h / 2) * k, bg.w * k, bg.h * k);
+      const r = document.getElementById('stageImage').getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;   // background-position: center
+      ctx.drawImage(bg.img, X(cx - bg.w / 2), Y(cy - bg.h / 2), bg.w * k, bg.h * k);
     }
     // 3. trails canvas (the icons live in here while trails are on)
     if (trailsMode !== null) {
       ctx.save();
       // Same residue cut as on screen for Trails 1, where supported
       if (trailsMode === 1 && 'filter' in ctx) ctx.filter = 'url(#trails1Cut)';
-      ctx.drawImage(trailsCanvas, 0, 0, w, h);
+      const r = trailsCanvas.getBoundingClientRect();
+      ctx.drawImage(trailsCanvas, X(r.left), Y(r.top), r.width * k, r.height * k);
       ctx.restore();
       return;
     }
@@ -3586,11 +3629,11 @@ const GIF_PALETTE_SAMPLES = 10;
       const r = /rotate\(\s*([-\d.]+)deg\)/.exec(tf);
       const tx = t ? +t[1] : 0, ty = t ? +t[2] : 0;
       const sc = s ? +s[1] : 1, rot = r ? +r[1] : 0;
-      const box = el.parentElement.getBoundingClientRect();   // untransformed icon box
-      const fit = fitAspect(img.naturalWidth, img.naturalHeight, Math.min(box.width, box.height));
+      const ib = el.parentElement.getBoundingClientRect();    // untransformed icon box
+      const fit = fitAspect(img.naturalWidth, img.naturalHeight, Math.min(ib.width, ib.height));
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.translate((box.left + box.width / 2 + tx) * k, (box.top + box.height / 2 + ty) * k);
+      ctx.translate(X(ib.left + ib.width / 2 + tx), Y(ib.top + ib.height / 2 + ty));
       ctx.rotate(rot * Math.PI / 180);
       ctx.scale(sc * k, sc * k);
       ctx.drawImage(img, -fit.w / 2, -fit.h / 2, fit.w, fit.h);
@@ -3610,9 +3653,9 @@ const GIF_PALETTE_SAMPLES = 10;
     if (busy) return;
     busy = true;
     status.textContent = running ? '' : 'Tip: start the microphone so the graphics move.';
-    const vw = window.innerWidth, vh = window.innerHeight;
-    const scale = GIF_MAX_SIDE / Math.max(vw, vh);
-    const w = Math.max(2, Math.round(vw * scale)), h = Math.max(2, Math.round(vh * scale));
+    const box = stageBox();          // fixed for the whole clip → constant frame size
+    const scale = GIF_MAX_SIDE / Math.max(box.width, box.height);
+    const w = Math.max(2, Math.round(box.width * scale)), h = Math.max(2, Math.round(box.height * scale));
     const cv = document.createElement('canvas');
     cv.width = w; cv.height = h;
     const ctx = cv.getContext('2d', { willReadFrequently: true });
@@ -3626,7 +3669,7 @@ const GIF_PALETTE_SAMPLES = 10;
       await nextFrame();
       const now = performance.now();
       if (now - t0 < frames.length * GIF_FRAME_MS) continue;   // not due yet
-      paintStage(ctx, w, h);
+      paintStage(ctx, w, h, box);
       frames.push(ctx.getImageData(0, 0, w, h).data);
       const left = Math.max(1, Math.ceil(GIF_SECONDS - (now - t0) / 1000));
       setLabel('Recording … ' + left, 'recording');
@@ -3659,17 +3702,103 @@ const GIF_PALETTE_SAMPLES = 10;
     const blob = new Blob([gif.bytes()], { type: 'image/gif' });
     const d = new Date(), pad = n => String(n).padStart(2, '0');
     const name = `pixrecorder-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.gif`;
-    const url = URL.createObjectURL(blob);
+    const info = `${w} × ${h} px, ${(blob.size / 1048576).toFixed(1)} MB`;
+    busy = false;
+
+    const file = new File([blob], name, { type: 'image/gif' });
+    if (useShareSheet()) {
+      // Phones / tablets: hand the GIF to the system share sheet (Save Image,
+      // Mail, Messages, AirDrop …). share() needs a fresh tap — the record
+      // tap is 5+ s old by now — so the button turns into "Save GIF".
+      ready = file;
+      setLabel(SAVE_LABEL);
+      btn.classList.add('ready');
+      status.textContent = 'Ready: ' + info + ' · ';
+      const discard = document.createElement('button');
+      discard.type = 'button';
+      discard.className = 'export-discard';
+      discard.textContent = 'Discard';
+      discard.addEventListener('click', clearReady);
+      status.appendChild(discard);
+      return;
+    }
+    download(file);
+    status.textContent = 'Saved ' + info;
+    setLabel(IDLE_LABEL);
+  }
+
+  // Phones and tablets never get a plain file download: iOS answers it with
+  // a confusing "Download … from h2d2.de? View / Download" prompt, and
+  // "View" navigates away from PixRecorder. Instead they get a "Save GIF"
+  // step → system share sheet, or, where that isn't available, an in-app
+  // preview to press and hold. Desktops keep the direct download.
+  const SAVE_LABEL = 'Save GIF';
+  let ready = null;
+  function useShareSheet() {
+    // iPadOS reports itself as a Mac with a fine pointer, so also check touch points
+    return window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
+  }
+  function canShareFile(file) {
+    try { return !!navigator.share && !!navigator.canShare && navigator.canShare({ files: [file] }); }
+    catch (_) { return false; }
+  }
+  function download(file) {
+    const url = URL.createObjectURL(file);
     const a = document.createElement('a');
-    a.href = url; a.download = name;
+    a.href = url; a.download = file.name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    status.textContent = `Saved ${w} × ${h} px, ${(blob.size / 1048576).toFixed(1)} MB`;
+  }
+  async function shareReady() {
+    const file = ready;
+    if (!canShareFile(file)) { showPreview(file); return; }
+    try {
+      await navigator.share({ files: [file] });
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;      // closed the sheet → keep it ready
+      showPreview(file);                                 // share failed → in-app preview
+      return;
+    }
+    clearReady();
+  }
+
+  // In-app preview: the GIF on a dark overlay; press and hold to save it.
+  let previewUrl = null;
+  function showPreview(file) {
+    closePreview();
+    previewUrl = URL.createObjectURL(file);
+    const ov = document.createElement('div');
+    ov.className = 'gif-preview';
+    ov.id = 'gifPreview';
+    ov.setAttribute('role', 'dialog');
+    ov.setAttribute('aria-label', 'Your GIF');
+    ov.innerHTML =
+      '<img class="gif-preview-img" alt="Your PixRecorder GIF">' +
+      '<p class="gif-preview-hint">Press and hold the GIF, then choose “Save to Photos” or “Share”.</p>' +
+      '<button type="button" class="frame-btn gif-preview-close">Close</button>';
+    ov.querySelector('img').src = previewUrl;
+    ov.querySelector('button').addEventListener('click', () => { closePreview(); clearReady(); });
+    document.body.appendChild(ov);
+  }
+  function closePreview() {
+    const ov = document.getElementById('gifPreview');
+    if (ov) ov.remove();
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+  }
+  window.closeGifPreview = () => {
+    if (!document.getElementById('gifPreview')) return false;
+    closePreview(); clearReady();
+    return true;
+  };
+  function clearReady() {
+    ready = null;
+    btn.classList.remove('ready');
     setLabel(IDLE_LABEL);
-    busy = false;
+    status.textContent = '';
   }
 
   btn.addEventListener('click', () => {
+    if (ready) { shareReady(); return; }
     record().catch(err => {
       console.error('GIF export failed:', err);
       status.textContent = 'Export failed — please try again.';
