@@ -318,6 +318,32 @@
     min-height: 24px;
   }
 
+  /* GIF preview overlay (touch devices without a usable share sheet) */
+  .gif-preview {
+    position: fixed; inset: 0;
+    z-index: 1100;
+    background: rgba(20, 21, 25, 0.92);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 16px;
+    padding: 24px;
+  }
+  .gif-preview-img {
+    max-width: 100%;
+    max-height: 70vh;
+    display: block;
+    -webkit-touch-callout: default;    /* long-press menu: Save to Photos / Share */
+    -webkit-user-select: auto; user-select: auto;
+  }
+  .gif-preview-hint {
+    margin: 0;
+    max-width: 320px;
+    text-align: center;
+    font-family: var(--font-ui); font-size: 14px; line-height: 24px;
+    color: var(--pr-grey-middle);
+  }
+  .gif-preview .gif-preview-close { flex: none; height: 30px; padding: 0 24px; }
+
   /* Footer — three centred lines */
   .cb-footer {
     display: flex; flex-direction: column; gap: 8px;
@@ -2664,6 +2690,7 @@ presentBtn.addEventListener('click', hideFrame);
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (window.closeGifPreview && window.closeGifPreview()) return;
     if (importModal.classList.contains('open')) { closeImportModal(); return; }
     if (frameEl.classList.contains('hidden')) showFrame();
     else hideFrame();
@@ -2689,7 +2716,7 @@ document.addEventListener('keydown', (e) => {
 // A click or tap on the stage toggles the bar: hides it when visible,
 // brings it back when hidden.
 document.addEventListener('click', (e) => {
-  if (e.target.closest('.control-frame, .import-modal')) return;
+  if (e.target.closest('.control-frame, .import-modal, .gif-preview')) return;
   if (frameEl.classList.contains('hidden')) showFrame();
   else hideFrame();
 });
@@ -3679,7 +3706,7 @@ const GIF_PALETTE_SAMPLES = 10;
     busy = false;
 
     const file = new File([blob], name, { type: 'image/gif' });
-    if (useShareSheet(file)) {
+    if (useShareSheet()) {
       // Phones / tablets: hand the GIF to the system share sheet (Save Image,
       // Mail, Messages, AirDrop …). share() needs a fresh tap — the record
       // tap is 5+ s old by now — so the button turns into "Save GIF".
@@ -3700,13 +3727,19 @@ const GIF_PALETTE_SAMPLES = 10;
     setLabel(IDLE_LABEL);
   }
 
-  // Share sheet where the device offers one for files (iOS, iPadOS, Android).
-  // Desktops keep the plain download, which works well there.
+  // Phones and tablets never get a plain file download: iOS answers it with
+  // a confusing "Download … from h2d2.de? View / Download" prompt, and
+  // "View" navigates away from PixRecorder. Instead they get a "Save GIF"
+  // step → system share sheet, or, where that isn't available, an in-app
+  // preview to press and hold. Desktops keep the direct download.
   const SAVE_LABEL = 'Save GIF';
   let ready = null;
-  function useShareSheet(file) {
-    const touch = window.matchMedia('(pointer: coarse)').matches;
-    try { return touch && !!navigator.canShare && navigator.canShare({ files: [file] }); }
+  function useShareSheet() {
+    // iPadOS reports itself as a Mac with a fine pointer, so also check touch points
+    return window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
+  }
+  function canShareFile(file) {
+    try { return !!navigator.share && !!navigator.canShare && navigator.canShare({ files: [file] }); }
     catch (_) { return false; }
   }
   function download(file) {
@@ -3718,14 +3751,45 @@ const GIF_PALETTE_SAMPLES = 10;
   }
   async function shareReady() {
     const file = ready;
+    if (!canShareFile(file)) { showPreview(file); return; }
     try {
-      await navigator.share({ files: [file], title: 'PixRecorder GIF' });
+      await navigator.share({ files: [file] });
     } catch (err) {
       if (err && err.name === 'AbortError') return;      // closed the sheet → keep it ready
-      download(file);                                    // share failed → fall back
+      showPreview(file);                                 // share failed → in-app preview
+      return;
     }
     clearReady();
   }
+
+  // In-app preview: the GIF on a dark overlay; press and hold to save it.
+  let previewUrl = null;
+  function showPreview(file) {
+    closePreview();
+    previewUrl = URL.createObjectURL(file);
+    const ov = document.createElement('div');
+    ov.className = 'gif-preview';
+    ov.id = 'gifPreview';
+    ov.setAttribute('role', 'dialog');
+    ov.setAttribute('aria-label', 'Your GIF');
+    ov.innerHTML =
+      '<img class="gif-preview-img" alt="Your PixRecorder GIF">' +
+      '<p class="gif-preview-hint">Press and hold the GIF, then choose “Save to Photos” or “Share”.</p>' +
+      '<button type="button" class="frame-btn gif-preview-close">Close</button>';
+    ov.querySelector('img').src = previewUrl;
+    ov.querySelector('button').addEventListener('click', () => { closePreview(); clearReady(); });
+    document.body.appendChild(ov);
+  }
+  function closePreview() {
+    const ov = document.getElementById('gifPreview');
+    if (ov) ov.remove();
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+  }
+  window.closeGifPreview = () => {
+    if (!document.getElementById('gifPreview')) return false;
+    closePreview(); clearReady();
+    return true;
+  };
   function clearReady() {
     ready = null;
     btn.classList.remove('ready');
