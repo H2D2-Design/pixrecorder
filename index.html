@@ -1316,6 +1316,7 @@
       </div>
       <input type="file" id="bgimageInput" accept="image/*,video/*" hidden>
     </div>
+    <p class="export-status" id="bgimageStatus" aria-live="polite"></p>
   </section>
 
   <section class="cb-section" aria-labelledby="cbExportTitle">
@@ -1443,6 +1444,77 @@ const freqBands = [
 
 let analyser, animId, running = false;
 let micStream = null, micCtx = null;   // kept so Stop can release the device
+let recSound = null;                   // levelled copy of the input for the video export
+
+// ──────────────────────────────────────────────────────────────────────
+// Recording level — the raw input is often very quiet (a microphone in the
+// room, or a player turned down before BlackHole). This side branch brings
+// the sound of the video export to a normal loudness:
+//   input → gain (slow, follows the average loudness) → limiter → recorder
+// The gain moves slowly and ignores pauses, so the music keeps its own
+// dynamics. The graphics never see it: they read the untouched input. It
+// runs from microphone start, so the level has settled before you record.
+// ──────────────────────────────────────────────────────────────────────
+const REC_TARGET_DB   = -18;   // average level going into the limiter
+const REC_GAIN_MIN_DB = -12;
+const REC_GAIN_MAX_DB = 30;    // more would mostly lift room noise
+const REC_GATE_DB     = -60;   // below this: silence, hold the gain
+const REC_WINDOW_S    = 15;    // averaging time once settled
+const REC_UP_DB_S     = 1;     // gain rises slowly …
+const REC_DOWN_DB_S   = 6;     // … and falls faster
+function createRecordingSound(ctx, src) {
+  if (!ctx.createMediaStreamDestination) return null;
+  const meter = ctx.createAnalyser();
+  meter.fftSize = 8192;                       // ≈ 170 ms at 48 kHz
+  const gain = ctx.createGain();
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -9;
+  limiter.knee.value = 0;
+  limiter.ratio.value = 20;
+  limiter.attack.value = 0.002;
+  limiter.release.value = 0.2;
+  const trim = ctx.createGain();              // offsets the limiter's built-in make-up gain
+  trim.gain.value = 0.75;
+  const out = ctx.createMediaStreamDestination();
+  src.connect(meter);
+  src.connect(gain);
+  gain.connect(limiter); limiter.connect(trim); trim.connect(out);
+
+  const buf = new Float32Array(meter.fftSize);
+  let power = 0, heard = 0, quiet = 0, gainDb = 0, last = performance.now();
+  const timer = setInterval(() => {
+    const now = performance.now();
+    const dt = Math.min(1, (now - last) / 1000);
+    last = now;
+    meter.getFloatTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    const p = sum / buf.length;
+    const db = 10 * Math.log10(p + 1e-12);
+    if (db < REC_GATE_DB) return;             // silence
+    // A passage far below the average is a pause or a quiet part: hold.
+    // If it lasts, the source was turned down → start measuring afresh.
+    if (heard > 0 && db < 10 * Math.log10(power) - 20) {
+      quiet += dt;
+      if (quiet < 10) return;
+      heard = 0;
+    }
+    quiet = 0;
+    const settling = heard < 1.5;             // first moments: jump to the level
+    heard += dt;
+    power += (p - power) * Math.min(1, dt / Math.min(heard, REC_WINDOW_S));
+    const want = Math.max(REC_GAIN_MIN_DB, Math.min(REC_GAIN_MAX_DB,
+      REC_TARGET_DB - 10 * Math.log10(power + 1e-12)));
+    gainDb = settling ? want
+      : gainDb + Math.max(-REC_DOWN_DB_S * dt, Math.min(REC_UP_DB_S * dt, want - gainDb));
+    gain.gain.setTargetAtTime(Math.pow(10, gainDb / 20), ctx.currentTime, 0.1);
+  }, 100);
+  return {
+    // The track to record, or null when the audio engine isn't running
+    track: () => ctx.state === 'running' ? out.stream.getAudioTracks()[0] : null,
+    close: () => clearInterval(timer)
+  };
+}
 
 // Icon opacity range: silence → ICON_ALPHA_MIN, full signal → 1. Kept high
 // so the graphics stay present on stage; loudness only adds the last bit of
@@ -2789,6 +2861,7 @@ btn.addEventListener('click', async () => {
     // Release the input device and audio context so the next start picks
     // up a freshly chosen device (and the browser's mic indicator turns off).
     if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+    if (recSound) { recSound.close(); recSound = null; }
     if (micCtx) { micCtx.close().catch(() => {}); micCtx = null; }
     resetUI();
     return;
@@ -2818,6 +2891,8 @@ btn.addEventListener('click', async () => {
     analyser.fftSize = 2048;
     analyser.smoothingTimeConstant = 0.8;
     src.connect(analyser);
+    if (recSound) recSound.close();
+    recSound = createRecordingSound(ctx, src);
     buildBoostCurve();   // one-off init — depends on sample rate + FFT size
     resetAutoLevel();    // every session starts from the default dB window
     running = true;
@@ -3440,6 +3515,7 @@ window.addEventListener('resize', applyBgColor);
   const LOG_MIN = Math.log(SCALE_MIN), LOG_MAX = Math.log(SCALE_MAX);
   let currentUrl = null;
   let currentImg = null;   // <img> or <video> — whatever is drawn on the stage
+  const note = document.getElementById('bgimageStatus');
   let videoEl = null;      // set while the background is a video
   let natW = 0, natH = 0;
   let mode = 'fill';
@@ -3509,6 +3585,7 @@ window.addEventListener('resize', applyBgColor);
     currentUrl = null;
     currentImg = null;
     natW = natH = 0;
+    note.textContent = '';
     stageImage.style.backgroundImage = '';
     stageImage.style.backgroundSize = '';
   }
@@ -3617,7 +3694,7 @@ window.addEventListener('resize', applyBgColor);
       } catch (e) {}
       showSet(css);
       if (Math.max(natW, natH) > VIDEO_WARN_SIDE) {
-        console.warn('Large background video (' + natW + '×' + natH + ') — 1080p plays more smoothly.');
+        note.textContent = 'Large video (' + natW + ' × ' + natH + '). If it stutters, try 1080p.';
       }
     };
     v.src = url;
@@ -3711,6 +3788,27 @@ const VIDEO_MAX_SECONDS = 300;         // safety stop after 5 minutes
 (function () {
   const nextFrame = () => new Promise(r => requestAnimationFrame(r));
   const yieldNow  = () => new Promise(r => setTimeout(r, 0));
+
+  // Browsers stop drawing in hidden tabs. A recording clock that stands
+  // still while the tab is hidden, so exports pause and pick up again
+  // instead of holding a frozen picture.
+  function recordingClock(onPause, onResume) {
+    let t0 = performance.now(), hiddenAt = null;
+    const onVis = () => {
+      if (document.hidden) {
+        if (hiddenAt === null) { hiddenAt = performance.now(); if (onPause) onPause(); }
+      } else if (hiddenAt !== null) {
+        t0 += performance.now() - hiddenAt;
+        hiddenAt = null;
+        if (onResume) onResume();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return {
+      elapsed: () => (hiddenAt === null ? performance.now() : hiddenAt) - t0,
+      end: () => document.removeEventListener('visibilitychange', onVis)
+    };
+  }
 
   // ═══ Stage painting (shared by GIF and video) ════════════════════════
   // The stage's on-screen box. Every layer is mapped from its own on-screen
@@ -3921,16 +4019,17 @@ const VIDEO_MAX_SECONDS = 300;         // safety stop after 5 minutes
     // ── Capture ──
     const total = Math.round(GIF_SECONDS * 1000 / GIF_FRAME_MS);
     const frames = [];
-    const t0 = performance.now();
+    const clock = recordingClock();
     while (frames.length < total) {
       await nextFrame();
-      const now = performance.now();
-      if (now - t0 < frames.length * GIF_FRAME_MS) continue;   // not due yet
+      const el = clock.elapsed();
+      if (el < frames.length * GIF_FRAME_MS) continue;         // not due yet
       paintStage(ctx, w, h, box, frames.length * GIF_FRAME_MS);
       frames.push(ctx.getImageData(0, 0, w, h).data);
-      const left = Math.max(1, Math.ceil(GIF_SECONDS - (now - t0) / 1000));
+      const left = Math.max(1, Math.ceil(GIF_SECONDS - el / 1000));
       ui.setLabel('Recording … ' + left, 'recording');
     }
+    clock.end();
 
     // ── Encode ──
     ui.setLabel('Encoding … 0 %', 'busy');
@@ -4001,25 +4100,35 @@ const VIDEO_MAX_SECONDS = 300;         // safety stop after 5 minutes
     paintStage(ctx, w, h, box, 0);                     // first frame before the stream starts
 
     const stream = cv.captureStream(VIDEO_FPS);
-    // Sound: the same input that drives the graphics (microphone / BlackHole)
-    const audio = micStream && micStream.getAudioTracks().find(t => t.readyState === 'live');
+    // Sound: the same input that drives the graphics (microphone / BlackHole),
+    // brought to a normal loudness; falls back to the raw input
+    const audio = (recSound && recSound.track()) ||
+      (micStream && micStream.getAudioTracks().find(t => t.readyState === 'live'));
     if (audio) stream.addTrack(audio);
     ui.status.textContent = running ? '' : 'Tip: start the microphone for motion and sound.';
 
     const chunks = [];
     const mr = new MediaRecorder(stream, { mimeType: videoType, videoBitsPerSecond: VIDEO_BITRATE, audioBitsPerSecond: 192000 });
     mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-    const t0 = performance.now();
-    rec = { mr, stop: false };
+    const clock = recordingClock(
+      () => { if (mr.state === 'recording') mr.pause(); },
+      () => {
+        if (mr.state !== 'paused') return;
+        mr.resume();
+        ui.status.textContent = 'Recording paused while PixRecorder was in the background.';
+      });
+    rec = { mr, stop: false, ms: 0 };
     const r = rec;
 
     mr.onstop = () => {
+      r.stop = true;
+      clock.end();
       stream.getVideoTracks().forEach(t => t.stop());  // never stop the shared audio track
       const type = (mr.mimeType || videoType).split(';')[0];
       const ext = type === 'video/mp4' ? 'mp4' : 'webm';
       const blob = new Blob(chunks, { type });
       const file = new File([blob], fileName(ext), { type });
-      const secs = Math.round((performance.now() - t0) / 1000);
+      const secs = Math.round(r.ms / 1000);
       rec = null;
       ui.deliver(file, `${w} × ${h} px, ${ext.toUpperCase()}, ${secs} s, ${(blob.size / 1048576).toFixed(1)} MB`);
     };
@@ -4028,7 +4137,8 @@ const VIDEO_MAX_SECONDS = 300;         // safety stop after 5 minutes
     (async function loop() {
       while (!r.stop) {
         await nextFrame();
-        const el = performance.now() - t0;
+        if (r.stop) break;
+        const el = r.ms = clock.elapsed();
         paintStage(ctx, w, h, box, el);
         const s = Math.floor(el / 1000);
         ui.setLabel(`Stop · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, 'recording');
