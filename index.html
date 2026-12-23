@@ -315,8 +315,9 @@
     font-family: var(--font-ui);
     font-size: 14px; line-height: 24px;
     color: var(--pr-grey-middle);
-    min-height: 24px;
   }
+  .export-status:empty { display: none; }
+  .gif-preview-actions { display: flex; gap: 8px; }
 
   /* GIF preview overlay (touch devices without a usable share sheet) */
   .gif-preview {
@@ -328,7 +329,8 @@
     gap: 16px;
     padding: 24px;
   }
-  .gif-preview-img {
+  .gif-preview-img,
+  .gif-preview video {
     max-width: 100%;
     max-height: 70vh;
     display: block;
@@ -1314,6 +1316,12 @@
       </button>
     </div>
     <p class="export-status" id="gifExportStatus" aria-live="polite"></p>
+    <div class="cb-row">
+      <button type="button" class="frame-btn export-btn" id="videoExportBtn" title="Record the stage as a video with sound — tap again to stop">
+        <span id="videoExportLabel">Record video</span>
+      </button>
+    </div>
+    <p class="export-status" id="videoExportStatus" aria-live="polite"></p>
   </section>
 
   <footer class="cb-footer">
@@ -3635,20 +3643,31 @@ const GIF_FRAME_MS  = 70;      // ≈ 14 fps; GIF stores delays in 10 ms steps
 const GIF_MAX_SIDE  = 640;     // px — longer side of the GIF
 const GIF_PALETTE_SAMPLES = 10;
 
-(function () {
-  const btn    = document.getElementById('gifExportBtn');
-  const label  = document.getElementById('gifExportLabel');
-  const status = document.getElementById('gifExportStatus');
-  if (!btn || !window.gifenc) return;
-  const IDLE_LABEL = label.textContent;
-  let busy = false;
+// Video export — records the stage as a video with sound, start / stop.
+// Uses the browser's MediaRecorder on a canvas stream: MP4 (H.264/AAC)
+// where supported (Safari, current Chrome/Edge), otherwise WebM (Firefox).
+const VIDEO_FPS         = 30;
+const VIDEO_MAX_SIDE    = 1920;        // px — longer side of the video
+const VIDEO_BITRATE     = 10_000_000;  // 10 Mbit/s
+const VIDEO_MAX_SECONDS = 300;         // safety stop after 5 minutes
 
+(function () {
+  const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+  const yieldNow  = () => new Promise(r => setTimeout(r, 0));
+
+  // ═══ Stage painting (shared by GIF and video) ════════════════════════
   // The stage's on-screen box. Every layer is mapped from its own on-screen
   // rectangle into this box with ONE uniform scale factor, so nothing can be
   // stretched — on iOS the window height changes whenever Safari's toolbars
   // collapse, and layers sized at different moments no longer line up with
   // window.innerHeight.
   const stageBox = () => document.getElementById('grid').getBoundingClientRect();
+  function frameSize(box, maxSide, even) {
+    const s = Math.min(1, maxSide / Math.max(box.width, box.height));
+    let w = Math.max(2, Math.round(box.width * s)), h = Math.max(2, Math.round(box.height * s));
+    if (even) { w -= w % 2; h -= h % 2; }      // video encoders need even sizes
+    return { w, h };
+  }
 
   // Paint the current stage into ctx (w × h px, same aspect as the stage box)
   function paintStage(ctx, w, h, box, tMs) {
@@ -3701,21 +3720,141 @@ const GIF_PALETTE_SAMPLES = 10;
     }
   }
 
-  function setLabel(text, cls) {
-    label.textContent = text;
-    btn.classList.remove('recording', 'busy');
-    if (cls) btn.classList.add(cls, 'busy');
+  // ═══ Saving (shared) ═════════════════════════════════════════════════
+  // Phones and tablets never get a plain file download: iOS answers it with
+  // a confusing "Download … from h2d2.de? View / Download" prompt, and
+  // "View" navigates away from PixRecorder. Instead the button turns into a
+  // "Save …" step → system share sheet, or, where that isn't available, an
+  // in-app preview. Desktops keep the direct download.
+  function useShareSheet() {
+    // iPadOS reports itself as a Mac with a fine pointer, so also check touch points
+    return window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
   }
-  const nextFrame = () => new Promise(r => requestAnimationFrame(r));
-  const yieldNow  = () => new Promise(r => setTimeout(r, 0));
+  function canShareFile(file) {
+    try { return !!navigator.share && !!navigator.canShare && navigator.canShare({ files: [file] }); }
+    catch (_) { return false; }
+  }
+  function download(file) {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url; a.download = file.name;
+    // Keep this synthetic click away from the stage-click handler, which
+    // would otherwise toggle (hide) the control bar after every export
+    a.addEventListener('click', e => e.stopPropagation());
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  function fileName(ext) {
+    const d = new Date(), pad = n => String(n).padStart(2, '0');
+    return `pixrecorder-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.${ext}`;
+  }
 
-  async function record() {
-    if (busy) return;
-    busy = true;
-    status.textContent = running ? '' : 'Tip: start the microphone so the graphics move.';
+  // In-app preview: the GIF or video on a dark overlay.
+  let previewUrl = null, previewDone = null;
+  function showPreview(file, onDone) {
+    closePreview();
+    previewUrl = URL.createObjectURL(file);
+    previewDone = onDone;
+    const isVideo = file.type.startsWith('video/');
+    const ov = document.createElement('div');
+    ov.className = 'gif-preview';
+    ov.id = 'gifPreview';
+    ov.setAttribute('role', 'dialog');
+    ov.setAttribute('aria-label', isVideo ? 'Your video' : 'Your GIF');
+    ov.innerHTML = isVideo
+      ? '<video controls playsinline loop muted></video>' +
+        '<p class="gif-preview-hint">Tap “Download” to keep the video.</p>' +
+        '<div class="gif-preview-actions"><button type="button" class="frame-btn gif-preview-close" data-act="dl">Download</button>' +
+        '<button type="button" class="frame-btn gif-preview-close" data-act="close">Close</button></div>'
+      : '<img class="gif-preview-img" alt="Your PixRecorder GIF">' +
+        '<p class="gif-preview-hint">Press and hold the GIF, then choose “Save to Photos” or “Share”.</p>' +
+        '<div class="gif-preview-actions"><button type="button" class="frame-btn gif-preview-close" data-act="close">Close</button></div>';
+    ov.querySelector(isVideo ? 'video' : 'img').src = previewUrl;
+    ov.querySelector('[data-act="close"]').addEventListener('click', () => window.closeGifPreview());
+    const dl = ov.querySelector('[data-act="dl"]');
+    if (dl) dl.addEventListener('click', () => download(file));
+    document.body.appendChild(ov);
+  }
+  function closePreview() {
+    const ov = document.getElementById('gifPreview');
+    if (ov) ov.remove();
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+  }
+  window.closeGifPreview = () => {
+    if (!document.getElementById('gifPreview')) return false;
+    closePreview();
+    if (previewDone) { const f = previewDone; previewDone = null; f(); }
+    return true;
+  };
+
+  // One export button with its label, status line and save step
+  function exportButton(btnId, labelId, statusId, saveLabel) {
+    const btn = document.getElementById(btnId);
+    const label = document.getElementById(labelId);
+    const status = document.getElementById(statusId);
+    if (!btn) return null;
+    const idle = label.textContent;
+    const ui = { btn, status, ready: null, busy: false };
+    ui.setLabel = (text, cls) => {
+      label.textContent = text;
+      btn.classList.remove('recording', 'busy');
+      if (cls) btn.classList.add(cls, cls === 'recording' ? 'recording' : 'busy');
+    };
+    ui.reset = () => {
+      ui.ready = null; ui.busy = false;
+      btn.classList.remove('ready', 'recording', 'busy');
+      label.textContent = idle;
+    };
+    ui.clear = () => { ui.reset(); status.textContent = ''; };
+    // Finished file → download (desktop) or "Save …" step (touch)
+    ui.deliver = (file, info) => {
+      ui.busy = false;
+      if (useShareSheet()) {
+        ui.ready = file;
+        label.textContent = saveLabel;
+        btn.classList.remove('recording', 'busy');
+        btn.classList.add('ready');
+        status.textContent = 'Ready: ' + info + ' · ';
+        const discard = document.createElement('button');
+        discard.type = 'button';
+        discard.className = 'export-discard';
+        discard.textContent = 'Discard';
+        discard.addEventListener('click', ui.clear);
+        status.appendChild(discard);
+        return;
+      }
+      download(file);
+      ui.reset();
+      status.textContent = 'Saved ' + info;
+    };
+    ui.share = async () => {
+      const file = ui.ready;
+      if (!canShareFile(file)) { showPreview(file, ui.clear); return; }
+      try {
+        await navigator.share({ files: [file] });
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;    // closed the sheet → keep it ready
+        showPreview(file, ui.clear);                     // share failed → in-app preview
+        return;
+      }
+      ui.clear();
+    };
+    ui.fail = (err) => {
+      console.error('Export failed:', err);
+      ui.reset();
+      status.textContent = 'Export failed — please try again.';
+    };
+    return ui;
+  }
+
+  // ═══ GIF: fixed 5 s, encoded with gifenc ═════════════════════════════
+  const gifUi = window.gifenc && exportButton('gifExportBtn', 'gifExportLabel', 'gifExportStatus', 'Save GIF');
+  async function recordGif() {
+    const ui = gifUi;
+    ui.busy = true;
+    ui.status.textContent = running ? '' : 'Tip: start the microphone so the graphics move.';
     const box = stageBox();          // fixed for the whole clip → constant frame size
-    const scale = GIF_MAX_SIDE / Math.max(box.width, box.height);
-    const w = Math.max(2, Math.round(box.width * scale)), h = Math.max(2, Math.round(box.height * scale));
+    const { w, h } = frameSize(box, GIF_MAX_SIDE, false);
     const cv = document.createElement('canvas');
     cv.width = w; cv.height = h;
     const ctx = cv.getContext('2d', { willReadFrequently: true });
@@ -3732,11 +3871,11 @@ const GIF_PALETTE_SAMPLES = 10;
       paintStage(ctx, w, h, box, frames.length * GIF_FRAME_MS);
       frames.push(ctx.getImageData(0, 0, w, h).data);
       const left = Math.max(1, Math.ceil(GIF_SECONDS - (now - t0) / 1000));
-      setLabel('Recording … ' + left, 'recording');
+      ui.setLabel('Recording … ' + left, 'recording');
     }
 
     // ── Encode ──
-    setLabel('Encoding … 0 %', 'busy');
+    ui.setLabel('Encoding … 0 %', 'busy');
     await yieldNow();
     const { GIFEncoder, quantize, applyPalette } = window.gifenc;
     // Shared palette from frames spread over the whole clip
@@ -3752,120 +3891,106 @@ const GIF_PALETTE_SAMPLES = 10;
       gif.writeFrame(index, w, h, i === 0 ? { palette, delay: GIF_FRAME_MS, repeat: 0 } : { delay: GIF_FRAME_MS });
       frames[i] = null;                                    // free memory as we go
       if (i % 3 === 2) {
-        setLabel('Encoding … ' + Math.round((i + 1) / frames.length * 100) + ' %', 'busy');
+        ui.setLabel('Encoding … ' + Math.round((i + 1) / frames.length * 100) + ' %', 'busy');
         await yieldNow();
       }
     }
     gif.finish();
 
-    // ── Save ──
     const blob = new Blob([gif.bytes()], { type: 'image/gif' });
-    const d = new Date(), pad = n => String(n).padStart(2, '0');
-    const name = `pixrecorder-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.gif`;
-    const info = `${w} × ${h} px, ${(blob.size / 1048576).toFixed(1)} MB`;
-    busy = false;
-
-    const file = new File([blob], name, { type: 'image/gif' });
-    if (useShareSheet()) {
-      // Phones / tablets: hand the GIF to the system share sheet (Save Image,
-      // Mail, Messages, AirDrop …). share() needs a fresh tap — the record
-      // tap is 5+ s old by now — so the button turns into "Save GIF".
-      ready = file;
-      setLabel(SAVE_LABEL);
-      btn.classList.add('ready');
-      status.textContent = 'Ready: ' + info + ' · ';
-      const discard = document.createElement('button');
-      discard.type = 'button';
-      discard.className = 'export-discard';
-      discard.textContent = 'Discard';
-      discard.addEventListener('click', clearReady);
-      status.appendChild(discard);
-      return;
-    }
-    download(file);
-    status.textContent = 'Saved ' + info;
-    setLabel(IDLE_LABEL);
+    const file = new File([blob], fileName('gif'), { type: 'image/gif' });
+    ui.deliver(file, `${w} × ${h} px, ${(blob.size / 1048576).toFixed(1)} MB`);
   }
-
-  // Phones and tablets never get a plain file download: iOS answers it with
-  // a confusing "Download … from h2d2.de? View / Download" prompt, and
-  // "View" navigates away from PixRecorder. Instead they get a "Save GIF"
-  // step → system share sheet, or, where that isn't available, an in-app
-  // preview to press and hold. Desktops keep the direct download.
-  const SAVE_LABEL = 'Save GIF';
-  let ready = null;
-  function useShareSheet() {
-    // iPadOS reports itself as a Mac with a fine pointer, so also check touch points
-    return window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
-  }
-  function canShareFile(file) {
-    try { return !!navigator.share && !!navigator.canShare && navigator.canShare({ files: [file] }); }
-    catch (_) { return false; }
-  }
-  function download(file) {
-    const url = URL.createObjectURL(file);
-    const a = document.createElement('a');
-    a.href = url; a.download = file.name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-  }
-  async function shareReady() {
-    const file = ready;
-    if (!canShareFile(file)) { showPreview(file); return; }
-    try {
-      await navigator.share({ files: [file] });
-    } catch (err) {
-      if (err && err.name === 'AbortError') return;      // closed the sheet → keep it ready
-      showPreview(file);                                 // share failed → in-app preview
-      return;
-    }
-    clearReady();
-  }
-
-  // In-app preview: the GIF on a dark overlay; press and hold to save it.
-  let previewUrl = null;
-  function showPreview(file) {
-    closePreview();
-    previewUrl = URL.createObjectURL(file);
-    const ov = document.createElement('div');
-    ov.className = 'gif-preview';
-    ov.id = 'gifPreview';
-    ov.setAttribute('role', 'dialog');
-    ov.setAttribute('aria-label', 'Your GIF');
-    ov.innerHTML =
-      '<img class="gif-preview-img" alt="Your PixRecorder GIF">' +
-      '<p class="gif-preview-hint">Press and hold the GIF, then choose “Save to Photos” or “Share”.</p>' +
-      '<button type="button" class="frame-btn gif-preview-close">Close</button>';
-    ov.querySelector('img').src = previewUrl;
-    ov.querySelector('button').addEventListener('click', () => { closePreview(); clearReady(); });
-    document.body.appendChild(ov);
-  }
-  function closePreview() {
-    const ov = document.getElementById('gifPreview');
-    if (ov) ov.remove();
-    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
-  }
-  window.closeGifPreview = () => {
-    if (!document.getElementById('gifPreview')) return false;
-    closePreview(); clearReady();
-    return true;
-  };
-  function clearReady() {
-    ready = null;
-    btn.classList.remove('ready');
-    setLabel(IDLE_LABEL);
-    status.textContent = '';
-  }
-
-  btn.addEventListener('click', () => {
-    if (ready) { shareReady(); return; }
-    record().catch(err => {
-      console.error('GIF export failed:', err);
-      status.textContent = 'Export failed — please try again.';
-      setLabel(IDLE_LABEL);
-      busy = false;
+  if (gifUi) {
+    gifUi.btn.addEventListener('click', () => {
+      if (gifUi.ready) { gifUi.share(); return; }
+      if (gifUi.busy) return;
+      recordGif().catch(gifUi.fail);
     });
-  });
+  }
+
+  // ═══ Video: start / stop, with sound ═════════════════════════════════
+  function pickVideoType() {
+    if (!window.MediaRecorder) return null;
+    const types = [
+      'video/mp4;codecs=avc1.640028,mp4a.40.2',
+      'video/mp4;codecs=avc1,mp4a',
+      'video/mp4',
+      'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8,opus',
+      'video/webm'
+    ];
+    return types.find(t => { try { return MediaRecorder.isTypeSupported(t); } catch (_) { return false; } }) || null;
+  }
+  const videoType = pickVideoType();
+  const videoUi = exportButton('videoExportBtn', 'videoExportLabel', 'videoExportStatus', 'Save video');
+  if (videoUi && (!videoType || !HTMLCanvasElement.prototype.captureStream)) {
+    videoUi.btn.disabled = true;
+    videoUi.status.textContent = 'Video export isn’t supported in this browser.';
+  }
+  let rec = null;   // the running recording
+
+  function startVideo() {
+    const ui = videoUi;
+    ui.busy = true;
+    const box = stageBox();
+    const { w, h } = frameSize(box, VIDEO_MAX_SIDE, true);
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    paintStage(ctx, w, h, box, 0);                     // first frame before the stream starts
+
+    const stream = cv.captureStream(VIDEO_FPS);
+    // Sound: the same input that drives the graphics (microphone / BlackHole)
+    const audio = micStream && micStream.getAudioTracks().find(t => t.readyState === 'live');
+    if (audio) stream.addTrack(audio);
+    ui.status.textContent = running ? '' : 'Tip: start the microphone for motion and sound.';
+
+    const chunks = [];
+    const mr = new MediaRecorder(stream, { mimeType: videoType, videoBitsPerSecond: VIDEO_BITRATE, audioBitsPerSecond: 192000 });
+    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    const t0 = performance.now();
+    rec = { mr, stop: false };
+    const r = rec;
+
+    mr.onstop = () => {
+      stream.getVideoTracks().forEach(t => t.stop());  // never stop the shared audio track
+      const type = (mr.mimeType || videoType).split(';')[0];
+      const ext = type === 'video/mp4' ? 'mp4' : 'webm';
+      const blob = new Blob(chunks, { type });
+      const file = new File([blob], fileName(ext), { type });
+      const secs = Math.round((performance.now() - t0) / 1000);
+      rec = null;
+      ui.deliver(file, `${w} × ${h} px, ${ext.toUpperCase()}, ${secs} s, ${(blob.size / 1048576).toFixed(1)} MB`);
+    };
+    mr.start(1000);
+
+    (async function loop() {
+      while (!r.stop) {
+        await nextFrame();
+        const el = performance.now() - t0;
+        paintStage(ctx, w, h, box, el);
+        const s = Math.floor(el / 1000);
+        ui.setLabel(`Stop · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, 'recording');
+        if (el > VIDEO_MAX_SECONDS * 1000) stopVideo();
+      }
+    })();
+  }
+  function stopVideo() {
+    if (!rec || rec.stop) return;
+    rec.stop = true;
+    videoUi.setLabel('Saving …', 'busy');
+    rec.mr.stop();
+  }
+  if (videoUi && !videoUi.btn.disabled) {
+    videoUi.btn.addEventListener('click', () => {
+      if (videoUi.ready) { videoUi.share(); return; }
+      if (rec) { stopVideo(); return; }
+      if (videoUi.busy) return;
+      try { startVideo(); } catch (err) { rec = null; videoUi.fail(err); }
+    });
+  }
 })();
 
 // Belt and braces for iOS: cancel selection and long-press context menu
